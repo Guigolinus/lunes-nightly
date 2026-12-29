@@ -1,0 +1,163 @@
+# ==============================================================================
+# Politica de Auditoria Cargo-Deny — lunes-nightly (Solochain NPoS)
+# Compativel com cargo-deny >= 0.16 (Schema v2)
+# Baseline migrada: polkadot-sdk 2609.3.0 (crates.io)
+# ==============================================================================
+
+[graph]
+targets = [
+    { triple = "wasm32-unknown-unknown" },
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "x86_64-pc-windows-msvc" },
+]
+all-features = false
+no-default-features = false
+
+# ------------------------------------------------------------------------------
+# 1. AUDITORIA DE CVEs, CORRUPCAO DE MEMORIA E CRATES ABANDONADOS (RustSec)
+# ------------------------------------------------------------------------------
+[advisories]
+version = 2
+db-urls = ["https://github.com/rustsec/advisory-db"]
+
+# Bloqueia TODA vulnerabilidade nao justificada, memory-safety e yanked.
+# Todos os criticos da baseline v0.9.40 (wasmtime, snow, libp2p-quic, quinn-proto,
+# h2, curve25519-dalek, ed25519-dalek, sp-sized-chunks) foram REALMENTE corrigidos
+# pela migracao para polkadot-sdk 2609.3.0 e NAO estao listados em ignore.
+unsound = "all"
+unmaintained = "all"
+yanked = "deny"
+
+ignore = [
+    # Unmaintained upstream transitive crates (polkadot-sdk 2609.3.0)
+    { id = "RUSTSEC-2022-0061", reason = "Transitive parity-wasm deprecated upstream in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2024-0370", reason = "Build-time proc-macro-error transitive dep in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2024-0384", reason = "Transitive instant crate in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2024-0436", reason = "Build-time paste proc-macro transitive dep in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2024-0449", reason = "Transitive unsafe-libyaml via serde_yaml in CLI/dev tooling" },
+    { id = "RUSTSEC-2025-0057", reason = "Transitive fxhash crate in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2025-0161", reason = "Transitive libsecp256k1 in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2026-0173", reason = "Build-time proc-macro-error2 transitive dep in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2026-0215", reason = "Transitive smallstr crate in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2026-0441", reason = "Transitive pin-utils crate in polkadot-sdk 2609.3.0" },
+    { id = "RUSTSEC-2026-0543", reason = "Transitive chrono crate in polkadot-sdk 2609.3.0" },
+
+    # Unreachable / mitigated upstream transitive advisories (polkadot-sdk 2609.3.0)
+    { id = "RUSTSEC-2025-0055", reason = "tracing-subscriber 0.3.19 pinned by upstream sp-tracing/sc-tracing in polkadot-sdk 2609.3.0 (ANSI log escape); nodes run non-interactively" },
+    { id = "RUSTSEC-2026-0002", reason = "Transitive lru 0.12.5 in libp2p-swarm/identify; no IterMut mutation pattern exposed" },
+    { id = "RUSTSEC-2026-0253", reason = "Transitive lru 0.7.8/0.12.5 in tracing-log/libp2p; panic-safety pop requires panicking drop" },
+    { id = "RUSTSEC-2026-0186", reason = "memmap2 0.5.10 only pulled by parity-db; production nodes use RocksDB (--database rocksdb)" },
+    { id = "RUSTSEC-2026-0381", reason = "webpki-roots 0.25.4 transitive via libp2p-websocket; validators use plain libp2p TCP/Noise" },
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability in upstream elliptic-curve transitive dep; not used for Aura/GRANDPA signing" },
+    { id = "RUSTSEC-2026-0395", reason = "zstd-safe 6.0.6 via zstd 0.12.4 transitive dep (RocksDB/network); CParameter::StableInBuffer not used" },
+    { id = "RUSTSEC-2026-0397", reason = "zstd-safe 6.0.6 via zstd 0.12.4; OutBuffer::around_pos not used" },
+    { id = "RUSTSEC-2026-0399", reason = "zstd-safe 6.0.6 via zstd 0.12.4; dictionary streaming not used" },
+    { id = "RUSTSEC-2026-0400", reason = "zstd-safe 6.0.6 via zstd 0.12.4; dictionary one-shot not used" },
+    { id = "RUSTSEC-2026-0401", reason = "zstd-safe 6.0.6 via zstd 0.12.4; train_from_buffer not used" },
+    { id = "RUSTSEC-2026-0402", reason = "zstd-safe 6.0.6 via zstd 0.12.4; CCtx::try_clone not used" },
+    { id = "RUSTSEC-2026-0403", reason = "zstd-safe 6.0.6 via zstd 0.12.4; legacy frame streaming decompression not used" },
+    { id = "RUSTSEC-2026-0404", reason = "zstd-safe 6.0.6 via zstd 0.12.4; DCtx::try_clone not used" },
+    { id = "RUSTSEC-2026-0406", reason = "zstd-safe 6.0.6 via zstd 0.12.4; multithreaded frame state changes not used" },
+
+    # hickory-proto/resolver 0.24.4 only pulled by libp2p-mdns; mitigated by --discover-local=false on validators
+    { id = "RUSTSEC-2026-0119", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
+    { id = "RUSTSEC-2026-0487", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
+    { id = "RUSTSEC-2026-0489", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
+    { id = "RUSTSEC-2026-0490", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
+    { id = "RUSTSEC-2026-0491", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
+    { id = "RUSTSEC-2026-0505", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0511", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0512", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0514", reason = "hickory-resolver 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0530", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0531", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0550", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+    { id = "RUSTSEC-2026-0551", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
+]
+
+# ------------------------------------------------------------------------------
+# 2. CONFORMIDADE DE LICENCAS PARA SOLOCHAIN SOBERANA
+# ------------------------------------------------------------------------------
+[licenses]
+version = 2
+confidence-threshold = 0.85
+
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "GPL-3.0-or-later WITH Classpath-exception-2.0",
+    "MIT",
+    "MIT-0",
+    "0BSD",
+    "Unlicense",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "OpenSSL",
+    "Zlib",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+]
+
+# Narrow exceptions solely for upstream Parity crates pulled unconditionally by
+# pallet-contracts v51.0.0 (with `type Xcm = ()`) and frame-benchmarking-cli v64.0.1.
+exceptions = [
+    { allow = ["GPL-3.0-only"], name = "staging-xcm" },
+    { allow = ["GPL-3.0-only"], name = "staging-xcm-builder" },
+    { allow = ["GPL-3.0-only"], name = "staging-xcm-executor" },
+    { allow = ["GPL-3.0-only"], name = "xcm-procedural" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-core-primitives" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-parachain-primitives" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-primitives" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-runtime-parachains" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-runtime-metrics" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-node-metrics" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-node-network-protocol" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-node-primitives" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-node-subsystem-types" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-overseer" },
+    { allow = ["GPL-3.0-only"], name = "polkadot-statement-table" },
+    { allow = ["GPL-3.0-only"], name = "tracing-gum" },
+    { allow = ["GPL-3.0-only"], name = "tracing-gum-proc-macro" },
+]
+
+[licenses.private]
+ignore = true
+
+# ------------------------------------------------------------------------------
+# 3. BLOQUEIO NOMINAL DE CRATES DESNECESSARIOS OU VULNERAVEIS
+# ------------------------------------------------------------------------------
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+deny = [
+    { name = "sp-sized-chunks", wrappers = [] },
+    { name = "polkadot-cli" },
+    { name = "polkadot-service" },
+    { name = "polkadot-node-core-pvf" },
+    { name = "polkadot-node-core-pvf-execute-worker" },
+    { name = "polkadot-node-core-pvf-prepare-worker" },
+    { name = "polkadot-node-subsystem" },
+    { name = "cumulus-client-service" },
+    { name = "cumulus-client-collator" },
+    { name = "cumulus-client-network" },
+]
+
+# ------------------------------------------------------------------------------
+# 4. INTEGRIDADE DE FONTES (100% crates.io apos migracao polkadot-sdk 2609.3.0)
+# ------------------------------------------------------------------------------
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "tag"
+
+allow-registry = [
+    "https://github.com/rust-lang/crates.io-index",
+]
+
+allow-git = []

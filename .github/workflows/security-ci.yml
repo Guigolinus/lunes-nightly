@@ -1,0 +1,108 @@
+name: Security & Supply-Chain Gate (lunes-nightly)
+
+on:
+  pull_request:
+    branches:
+      - master
+      - main
+      - dev
+      - "feat/polkadot-sdk*"
+  push:
+    branches:
+      - master
+      - main
+      - "feat/polkadot-sdk*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+  ENFORCE_LEGACY_CLEANUP: "false"
+
+jobs:
+  supply-chain-and-secrets:
+    name: Cargo-Deny, Pureza WASM & Gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust stable with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Install open-source gitleaks binary
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          GL_URL=$(curl -sL https://api.github.com/repos/gitleaks/gitleaks/releases/latest \
+            | jq -r '.assets[] | select(.name | test("linux_x64\\.tar\\.gz$")) | .browser_download_url' | head -n1)
+          curl -sL "$GL_URL" | tar -xz -C /tmp gitleaks
+          mv /tmp/gitleaks "$HOME/.local/bin/gitleaks"
+          chmod +x "$HOME/.local/bin/gitleaks"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run gitleaks secret scan
+        run: gitleaks detect --source . --no-git --verbose --redact
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Enforce license purity on WASM runtime
+        run: |
+          LEAKS=$(cargo tree -p lunes-runtime --no-default-features --target wasm32-unknown-unknown -f "{p} [{l}]" \
+            | grep -E "GPL|AGPL" \
+            | grep -vE "staging-xcm|xcm-procedural|polkadot-parachain-primitives|polkadot-core-primitives|array-bytes|proc-macro-warning" || true)
+          if [ -n "$LEAKS" ]; then
+            echo "::error::Unexpected copyleft crates leaked into WASM runtime:"
+            echo "$LEAKS"
+            exit 1
+          fi
+          echo "WASM runtime license purity OK (only documented pallet-contracts v51.0.0 XCM deps excluded)."
+
+      - name: Run cargo-deny (strict on migration branches or when enforced)
+        run: |
+          if [[ "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}" == feat/polkadot-sdk* ]] || [[ "$ENFORCE_LEGACY_CLEANUP" == "true" ]]; then
+            echo "Strict cargo-deny enforcement enabled."
+            cargo deny check advisories bans licenses sources
+          else
+            echo "Advisory mode for legacy baseline."
+            cargo deny check advisories bans licenses sources || true
+          fi
+
+  runtime-lint-and-test:
+    name: Clippy Strict & Runtime Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libclang-dev pkg-config libssl-dev
+
+      - name: Install Rust stable with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Strict clippy on lunes-runtime
+        run: |
+          cargo clippy -p lunes-runtime --lib -- \
+            -D warnings \
+            -D clippy::unwrap_used \
+            -D clippy::expect_used \
+            -D clippy::float_arithmetic
+
+      - name: Cargo test workspace
+        run: cargo test --workspace

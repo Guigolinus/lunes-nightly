@@ -11,6 +11,7 @@ useDefault = true
 [allowlist]
 description = "Allowlisted files and patterns"
 paths = [
+    '''^target/''',
     '''node_modules''',
     '''vendor''',
     '''\.git''',
@@ -27,6 +28,10 @@ paths = [
     '''\.spec\.''',
     '''mock''',
     '''fixture'''
+]
+# Public SS58 AccountId (sudo.key) in staging chain specs — NOT a private key or seed.
+regexes = [
+    '''5CfptqCCc5Y5xnqVSz8FQNKHXnmBPfRotrPJL1FbXH6MLNxg'''
 ]
 
 # Custom rules for Lunes-specific patterns

@@ -1,12 +1,58 @@
-version: "3.2"
-
 services:
-  node:
-    container_name: node-lunes
+  # Perfil Validador: sem exposicao publica de RPC/WS, apenas P2P e metricas internas.
+  validator:
+    profiles: ["validator"]
+    container_name: lunes-validator
     build: .
+    restart: unless-stopped
+    user: "lunes"
     ports:
-      - "9944:9944"
+      - "30333:30333"
+      - "127.0.0.1:9615:9615"
     volumes:
-      - .:/var/www/lunes-nightly
-    #command: bash -c "ls && ./lunes-node --dev --ws-external"
-    command: bash -c "./lunes-node --chain  lunes-staging-raw.json -d /data/validator --name validator2 --validator --port 30333 --ws-port 9944 --rpc-port 9933"
+      - validator-data:/data
+    command:
+      - "--chain=/etc/lunes/lunes-staging-raw.json"
+      - "--base-path=/data"
+      - "--name=${NODE_NAME:-lunes-validator}"
+      - "--validator"
+      - "--port=30333"
+      - "--discover-local=false"
+      - "--network-backend=libp2p"
+      - "--database=rocksdb"
+      - "--prometheus-port=9615"
+      - "--no-telemetry"
+      - "--rpc-methods=Safe"
+
+  # Perfil RPC Publico: sem chaves de autoridade no keystore, metodos restritos e limites explicitos.
+  rpc:
+    profiles: ["rpc"]
+    container_name: lunes-rpc
+    build: .
+    restart: unless-stopped
+    user: "lunes"
+    ports:
+      - "30333:30333"
+      - "127.0.0.1:9944:9944"
+      - "127.0.0.1:9615:9615"
+    volumes:
+      - rpc-data:/data
+    command:
+      - "--chain=/etc/lunes/lunes-staging-raw.json"
+      - "--base-path=/data"
+      - "--name=${NODE_NAME:-lunes-rpc}"
+      - "--port=30333"
+      - "--network-backend=libp2p"
+      - "--database=rocksdb"
+      - "--rpc-port=9944"
+      - "--rpc-external"
+      - "--rpc-methods=Safe"
+      - "--rpc-cors=${RPC_CORS:-https://lunes.io,https://wallet.lunes.io}"
+      - "--rpc-max-connections=${RPC_MAX_CONNECTIONS:-100}"
+      - "--rpc-max-request-size=15"
+      - "--rpc-max-response-size=15"
+      - "--prometheus-port=9615"
+
+volumes:
+  validator-data:
+  rpc-data:

@@ -1,4 +1,4 @@
-//! Low-level types used throughout the Substrate stencil code.
+//! Low-level types used throughout the Lunes Nightly node and runtime.
 
 #![warn(missing_docs)]
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -8,6 +8,7 @@ use sp_runtime::{
 	traits::{BlakeTwo256, IdentifyAccount, Verify},
 	MultiSignature, OpaqueExtrinsic,
 };
+
 /// The type for looking up accounts. We don't expect more than 4 billion of them.
 pub type AccountIndex = u32;
 
@@ -24,7 +25,10 @@ pub type BlockNumber = u32;
 pub type Balance = u128;
 
 /// Index of a transaction in the chain.
-pub type Index = u32;
+pub type Nonce = u32;
+
+/// Backward-compatible alias for transaction nonce.
+pub type Index = Nonce;
 
 /// Alias to 512-bit hash when used in the context of a transaction signature on the chain.
 pub type Signature = MultiSignature;
@@ -38,6 +42,3 @@ pub type Header = generic::Header<BlockNumber, BlakeTwo256>;
 
 /// Block type.
 pub type Block = generic::Block<Header, OpaqueExtrinsic>;
-
-/// Block ID.
-pub type BlockId = generic::BlockId<Block>;

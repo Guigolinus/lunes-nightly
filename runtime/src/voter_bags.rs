@@ -28,10 +28,7 @@
 #[allow(unused)]
 pub const EXISTENTIAL_WEIGHT: u64 = 100_000_000_000_000;
 
-/// Constant ratio between bags for this runtime.
-#[cfg(any(test, feature = "std"))]
-#[allow(unused)]
-pub const CONSTANT_RATIO: f64 = 1.0628253590743408;
+// Constant ratio between bags for this runtime was ~1.0628253590743408 (generated offline).
 
 /// Upper thresholds delimiting the bag list.
 pub const THRESHOLDS: [u64; 200] = [

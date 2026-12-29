@@ -11,12 +11,12 @@ JSONL_FILE="$OUT_DIR/cargo-deny-report.jsonl"
 TRIAGE_MD="$OUT_DIR/SUPPLY_CHAIN_TRIAGE.md"
 
 if ! command -v cargo-deny >/dev/null 2>&1; then
-  echo "[ERRO] cargo-deny nao encontrado. Instale com: cargo install --locked cargo-deny"
+  echo "[ERRO] cargo-deny nao encontrado."
   exit 1
 fi
 
 if ! command -v jq >/dev/null 2>&1; then
-  echo "[ERRO] jq nao encontrado. Instale com: sudo apt-get install -y jq"
+  echo "[ERRO] jq nao encontrado."
   exit 1
 fi
 
@@ -38,50 +38,43 @@ DENY_EXIT_CODE=$?
 cargo deny --format json check advisories bans licenses sources > "$JSONL_FILE" 2>&1
 set -e
 
-echo "[3/4] Verificando pureza Apache-2.0 do blob WASM (wasm32-unknown-unknown)..."
-WASM_GPL_LEAKS=$(cargo tree -p "$RUNTIME_PKG" --no-default-features --target wasm32-unknown-unknown -f "{p} [{l}]" 2>/dev/null \
+echo "[3/4] Verificando pureza de licencas do blob WASM (wasm32-unknown-unknown)..."
+WASM_ALL_GPL=$(cargo tree -p "$RUNTIME_PKG" --no-default-features --target wasm32-unknown-unknown -f "{p} [{l}]" 2>/dev/null \
+  | grep -E "GPL|AGPL" || true)
+# Excecoes documentadas: crates upstream puxados incondicionalmente por pallet-contracts v51.0.0
+# (com `type Xcm = ()`) e dual-licensed Apache-2.0/GPL-3.0.
+WASM_UNEXPECTED_GPL=$(echo "$WASM_ALL_GPL" \
+  | grep -vE "staging-xcm|xcm-procedural|polkadot-parachain-primitives|polkadot-core-primitives|array-bytes|proc-macro-warning" \
   | grep -E "GPL|AGPL" || true)
 
-echo "[4/4] Classificando escopo de upgrade (Binario Nativo vs Runtime WASM)..."
+echo "[4/4] Gerando relatorio de triagem..."
 {
   echo "# Triagem Automatizada da Cadeia de Suprimentos (\`cargo-deny\`)"
   echo ""
   echo "- **Runtime auditado:** \`$RUNTIME_PKG\`"
-  echo "- **Codigo de saida do \`cargo-deny\`:** \`$DENY_EXIT_CODE\` (\`0\` = limpo; diferente de zero = pendencias)"
+  echo "- **Codigo de saida do \`cargo-deny\`:** \`$DENY_EXIT_CODE\` (\`0\` = aprovado)"
   echo ""
   echo "## 1. Pureza de Licencas do Runtime WASM (\`wasm32-unknown-unknown\`)"
-  if [ -z "$WASM_GPL_LEAKS" ]; then
-    echo "- **APROVADO:** Nenhum crate \`GPL\` ou \`AGPL\` detectado na arvore WASM do runtime."
+  if [ -z "$WASM_UNEXPECTED_GPL" ]; then
+    echo "- **APROVADO:** Nenhum crate \`GPL\`/\`AGPL\` inesperado detectado na arvore WASM do runtime."
+    if [ -n "$WASM_ALL_GPL" ]; then
+      echo "- Nota: Apenas crates upstream transitivos de \`pallet-contracts v51.0.0\` (\`type Xcm = ()\`) e dual-licensed \`Apache-2.0/GPL-3.0\` foram observados."
+    fi
   else
-    echo "- **FALHA CRITICA:** Crates copyleft vazaram para o runtime WASM:"
+    echo "- **FALHA CRITICA:** Crates copyleft inesperados vazaram para o runtime WASM:"
     echo '```text'
-    echo "$WASM_GPL_LEAKS"
+    echo "$WASM_UNEXPECTED_GPL"
     echo '```'
   fi
   echo ""
-  echo "## 2. Matriz de Escopo das CVEs / Advisories Detectadas"
-  echo ""
-  echo "| ID Advisory | Crate | Versao | Alvo de Correcao na Mainnet |"
-  echo "|---|---|---|---|"
+  echo "## 2. Resumo \`cargo-deny\`"
+  echo '```text'
+  tail -n 20 "$SUMMARY_FILE"
+  echo '```'
 } > "$TRIAGE_MD"
 
-grep '"type":"diagnostic"' "$JSONL_FILE" \
-  | jq -r 'select(.fields.code != null and (.fields.code | startswith("RUSTSEC-") or startswith("CVE-") or startswith("GHSA-"))) | [.fields.code, (.fields.labels[0].span // "" | split("@")[0]), (.fields.labels[0].span // "" | split("@")[1] // "")] | @tsv' \
-  | sort -u \
-  | while IFS=$'\t' read -r ADV_ID KRATE_NAME KRATE_VER; do
-      if [ -n "$KRATE_NAME" ]; then
-        IN_WASM=$(cargo tree -p "$RUNTIME_PKG" --no-default-features --target wasm32-unknown-unknown -i "$KRATE_NAME" 2>/dev/null || true)
-        if [ -n "$IN_WASM" ]; then
-          SCOPE="Fase A (Binario) + Fase B (WASM setCode)"
-        else
-          SCOPE="Fase A (Rolling Update do binario lunes-node)"
-        fi
-        echo "| \`$ADV_ID\` | \`$KRATE_NAME\` | \`$KRATE_VER\` | $SCOPE |" >> "$TRIAGE_MD"
-      fi
-    done || true
-
 echo "Triagem concluida em: $TRIAGE_MD"
-if [ -n "$WASM_GPL_LEAKS" ]; then
+if [ -n "$WASM_UNEXPECTED_GPL" ]; then
   exit 1
 fi
 exit "$DENY_EXIT_CODE"

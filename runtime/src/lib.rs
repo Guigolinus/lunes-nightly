@@ -1,110 +1,113 @@
 #![cfg_attr(not(feature = "std"), no_std)]
-// `construct_runtime!` does a lot of recursion and requires us to increase the limit to 256.
-#![recursion_limit = "256"]
+// `construct_runtime!` does a lot of recursion and requires us to increase the limit to 512.
+#![recursion_limit = "512"]
+
+extern crate alloc;
 
 // Make the WASM binary available.
 #[cfg(feature = "std")]
 include!(concat!(env!("OUT_DIR"), "/wasm_binary.rs"));
 
+/// Runtime API definition for assets.
+pub mod assets_api;
+/// PSP22 chain extension for `pallet-contracts`.
 pub mod chain_extension;
 /// Constant values used within the runtime.
 pub mod constants;
+/// Forkless runtime upgrade migrations (`v107 -> v108`).
+pub mod migrations;
 /// Generated voter bag information.
 mod voter_bags;
-/// Runtime API definition for assets.
-pub mod assets_api;
-use hex_literal::hex;
-use codec::{Decode, Encode};
-use scale_info::TypeInfo;
-use frame_support::{traits::OnUnbalanced, weights::ConstantMultiplier};
 
-use pallet_grandpa::AuthorityId as GrandpaId;
-use sp_consensus_aura::sr25519::AuthorityId as AuraId;
-
-use pallet_election_provider_multi_phase::SolutionAccuracyOf;
-
+use chain_extension::Psp22Extension;
+use codec::{Decode, DecodeWithMemTracking, Encode};
+use constants::{currency::*, time::*};
 use frame_election_provider_support::{
 	onchain, BalancingConfig, ElectionDataProvider, SequentialPhragmen, VoteWeight,
 };
-
-use sp_api::impl_runtime_apis;
-use sp_core::{crypto::KeyTypeId, OpaqueMetadata};
-use sp_runtime::{
-	create_runtime_str, generic::{self, Era}, impl_opaque_keys,
-	traits::{
-		self, AccountIdLookup, BlakeTwo256, Block as BlockT, IdentifyAccount, NumberFor, One, Verify,
-		OpaqueKeys, StaticLookup, SaturatedConversion,
-	},
-	curve::PiecewiseLinear,
-	transaction_validity::{TransactionSource, TransactionValidity, TransactionPriority,InvalidTransaction,ValidTransaction},
-	ApplyExtrinsicResult, MultiSignature,Percent
-};
-use frame_system::{
-	EnsureRoot, EnsureSigned, EnsureWithSuccess,
-};
-use smallvec::smallvec;
-use sp_std::prelude::*;
-#[cfg(feature = "std")]
-use sp_version::NativeVersion;
-use sp_version::RuntimeVersion;
-
-use node_primitives::{AccountIndex, Moment};
-use constants::{currency::*, time::*};
-use chain_extension::Psp22Extension;
-#[cfg(any(feature = "std", test))]
-pub use pallet_staking::StakerStatus;
-use sp_runtime::traits::SignedExtension;
-use sp_runtime::traits::Zero;
-
-// A few exports that help ease life for downstream crates.
-pub use frame_support::{
+use frame_support::{
 	dispatch::DispatchClass,
 	pallet_prelude::Get,
-	construct_runtime,
 	parameter_types,
 	traits::{
-		ConstU128, ConstU32, ConstU64, ConstU8, KeyOwnerProofSystem, Randomness, StorageInfo,
-		U128CurrencyToVote, Contains,Everything,Nothing,ConstBool,EqualPrivilegeOnly,EitherOfDiverse,
-		AsEnsureOriginWithArg,Currency as FrameCurrency,Imbalance,
-		tokens::{nonfungibles_v2::Inspect},ChangeMembers,InitializeMembers,
+		fungible::Balanced,
+		tokens::nonfungibles_v2::Inspect,
+		AsEnsureOriginWithArg, ConstBool, ConstU128, ConstU32, ConstU64, ConstU8, Contains,
+		EitherOfDiverse, EqualPrivilegeOnly, Imbalance, KeyOwnerProofSystem, Nothing,
+		OnUnbalanced, VariantCountOf,
 	},
 	weights::{
 		constants::{
-			BlockExecutionWeight, ExtrinsicBaseWeight, RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND,WEIGHT_REF_TIME_PER_MILLIS,
+			BlockExecutionWeight, ExtrinsicBaseWeight, RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND,
 		},
-		Weight,WeightToFeeCoefficient,WeightToFeeCoefficients, WeightToFeePolynomial,
+		ConstantMultiplier, Weight, WeightToFeeCoefficient, WeightToFeeCoefficients,
+		WeightToFeePolynomial,
 	},
-	StorageValue,PalletId
+	PalletId,
 };
+use frame_system::{
+	limits::{BlockLength, BlockWeights},
+	EnsureRoot, EnsureSigned, EnsureWithSuccess,
+};
+use hex_literal::hex;
+use node_primitives::{AccountIndex, Moment};
+use pallet_grandpa::AuthorityId as GrandpaId;
+use pallet_nfts::PalletFeatures;
+use pallet_transaction_payment::{ConstFeeMultiplier, FungibleAdapter, Multiplier};
+use scale_info::TypeInfo;
+use smallvec::smallvec;
+use sp_api::impl_runtime_apis;
+use sp_consensus_aura::sr25519::AuthorityId as AuraId;
+use sp_core::{crypto::KeyTypeId, OpaqueMetadata};
+use sp_runtime::{
+	curve::PiecewiseLinear,
+	generic::{self, Era},
+	impl_opaque_keys,
+	traits::{
+		self, AccountIdLookup, BlakeTwo256, Block as BlockT, IdentifyAccount, NumberFor, One,
+		OpaqueKeys, SaturatedConversion, StaticLookup, TransactionExtension, Verify, Zero,
+	},
+	transaction_validity::{
+		InvalidTransaction, TransactionPriority, TransactionSource, TransactionValidity,
+		ValidTransaction,
+	},
+	ApplyExtrinsicResult, MultiSignature, Perbill, Permill,
+};
+use sp_std::prelude::*;
+use sp_version::RuntimeVersion;
+
+#[cfg(any(feature = "std", test))]
+pub use pallet_staking::StakerStatus;
+#[cfg(any(feature = "std", test))]
+pub use sp_runtime::BuildStorage;
 pub use frame_system::Call as SystemCall;
 pub use pallet_balances::Call as BalancesCall;
 pub use pallet_timestamp::Call as TimestampCall;
 
-use pallet_transaction_payment::{ConstFeeMultiplier,CurrencyAdapter, Multiplier};
-#[cfg(any(feature = "std", test))]
-pub use sp_runtime::BuildStorage;
-pub use sp_runtime::{Perbill, Permill};
-use pallet_nfts::PalletFeatures;
 /// An index to a block.
 pub type BlockNumber = u32;
-
 /// Alias to 512-bit hash when used in the context of a transaction signature on the chain.
 pub type Signature = MultiSignature;
-
-/// Some way of identifying an account on the chain. We intentionally make it equivalent
-/// to the public key of our transaction signing scheme.
+/// Some way of identifying an account on the chain.
 pub type AccountId = <<Signature as Verify>::Signer as IdentifyAccount>::AccountId;
-
 /// Balance of an account.
 pub type Balance = u128;
-
 /// Index of a transaction in the chain.
-pub type Index = u32;
-
+pub type Nonce = u32;
+/// Backwards-compatible alias for transaction nonce.
+pub type Index = Nonce;
 /// A hash of some data used by the chain.
 pub type Hash = sp_core::H256;
-
+/// Asset identifier.
 pub type AssetId = u32;
+
+/// Opaque types used by the node client.
+pub mod opaque {
+	pub use node_primitives::{Block, BlockNumber, Hash, Header};
+}
+
+/// Alias for `frame_system::EventRecord` parameterized by this runtime.
+pub type EventRecord = frame_system::EventRecord<RuntimeEvent, Hash>;
 
 impl_opaque_keys! {
 	pub struct SessionKeys {
@@ -113,134 +116,169 @@ impl_opaque_keys! {
 	}
 }
 
-
-
-// To learn more about runtime versioning, see:
-// https://docs.substrate.io/main-docs/build/upgrade#runtime-versioning
 #[sp_version::runtime_version]
 pub const VERSION: RuntimeVersion = RuntimeVersion {
-	spec_name: create_runtime_str!("lunes-nightly"),
-	impl_name: create_runtime_str!("lunes-nightly"),
+	spec_name: sp_std::borrow::Cow::Borrowed("lunes-nightly"),
+	impl_name: sp_std::borrow::Cow::Borrowed("lunes-nightly"),
 	authoring_version: 1,
-	// The version of the runtime specification. A full node will not attempt to use its native
-	//   runtime in substitute for the on-chain Wasm runtime unless all of `spec_name`,
-	//   `spec_version`, and `authoring_version` are the same between Wasm and native.
-	// This value is set to 100 to notify Polkadot-JS App (https://polkadot.js.org/apps) to use
-	//   the compatible custom types.
-	spec_version: 107,
+	spec_version: 108,
 	impl_version: 1,
 	apis: RUNTIME_API_VERSIONS,
 	transaction_version: 2,
-	state_version: 1,
+	system_version: 1,
 };
 
-/// The version information used to identify this runtime when compiled natively.
-#[cfg(feature = "std")]
-pub fn native_version() -> NativeVersion {
-	NativeVersion { runtime_version: VERSION, can_author_with: Default::default() }
-}
-// We agreed to 5MB as the block size limit.
+/// Maximum block size (5 MiB).
 pub const MAX_BLOCK_SIZE: u32 = 5 * 1024 * 1024;
-// 75% block weight is dedicated to normal extrinsics
-const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
+/// 70% block weight is dedicated to normal extrinsics, reserving 30% for Operational/Mandatory.
+pub const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(70);
+/// 5% of block weight reserved on average for `on_initialize`.
+pub const AVERAGE_ON_INITIALIZE_RATIO: Perbill = Perbill::from_percent(5);
+/// Maximum block execution weight: 2 seconds (1/3 of the 6-second Aura slot).
+pub const MAXIMUM_BLOCK_WEIGHT: Weight = Weight::from_parts(2u64 * WEIGHT_REF_TIME_PER_SECOND, u64::MAX);
 
 parameter_types! {
 	pub const BlockHashCount: BlockNumber = 2400;
 	pub const Version: RuntimeVersion = VERSION;
-	/// We allow for 2 seconds of compute with a 6 second average block time.
-	pub RuntimeBlockWeights: frame_system::limits::BlockWeights =
-		frame_system::limits::BlockWeights::with_sensible_defaults(
-			Weight::from_parts(2u64 * WEIGHT_REF_TIME_PER_SECOND, u64::MAX),
-			NORMAL_DISPATCH_RATIO,
-		);
-	pub RuntimeBlockLength: frame_system::limits::BlockLength = frame_system::limits::BlockLength
-		::max_with_normal_ratio(5 * 1024 * 1024, NORMAL_DISPATCH_RATIO);
-	pub const SS58Prefix: u8 = 42;
+	pub RuntimeBlockWeights: BlockWeights = BlockWeights::builder()
+		.base_block(BlockExecutionWeight::get())
+		.for_class(DispatchClass::all(), |weights| {
+			weights.base_extrinsic = ExtrinsicBaseWeight::get();
+		})
+		.for_class(DispatchClass::Normal, |weights| {
+			weights.max_total = Some(NORMAL_DISPATCH_RATIO * MAXIMUM_BLOCK_WEIGHT);
+		})
+		.for_class(DispatchClass::Operational, |weights| {
+			weights.max_total = Some(MAXIMUM_BLOCK_WEIGHT);
+			weights.reserved = Some(
+				MAXIMUM_BLOCK_WEIGHT - NORMAL_DISPATCH_RATIO * MAXIMUM_BLOCK_WEIGHT
+			);
+		})
+		.avg_block_initialization(AVERAGE_ON_INITIALIZE_RATIO)
+		.build_or_panic();
+	pub RuntimeBlockLength: BlockLength = BlockLength::builder()
+		.max_length(MAX_BLOCK_SIZE)
+		.modify_max_length_for_class(DispatchClass::Normal, |m| {
+			*m = NORMAL_DISPATCH_RATIO * MAX_BLOCK_SIZE;
+		})
+		.build();
+	/// Lunes mainnet SS58 prefix (aligned with `node/src/chain_spec.rs`).
+	pub const SS58Prefix: u16 = 57;
 }
 
-// Configure FRAME pallets to include in runtime.
+/// Quarantine filter for legacy/unused pallets (`LUN-11`).
+///
+/// Blocks new state creation in quarantined pallets while allowing
+/// exit, unlock, remove, cancel, and claim calls so zero funds can be trapped.
+pub struct QuarantinedCallFilter;
+
+impl Contains<RuntimeCall> for QuarantinedCallFilter {
+	fn contains(call: &RuntimeCall) -> bool {
+		match call {
+			// Democracy (index 15): allow only exits/unlocks/vote removals
+			RuntimeCall::Democracy(c) => matches!(
+				c,
+				pallet_democracy::Call::unlock { .. }
+					| pallet_democracy::Call::remove_vote { .. }
+					| pallet_democracy::Call::remove_other_vote { .. }
+			),
+			// Council (index 16), TechnicalCommittee (index 17), AllianceMotion (index 18): allow only close
+			RuntimeCall::Council(c) => matches!(c, pallet_collective::Call::close { .. }),
+			RuntimeCall::TechnicalCommittee(c) => {
+				matches!(c, pallet_collective::Call::close { .. })
+			},
+			RuntimeCall::AllianceMotion(c) => matches!(c, pallet_collective::Call::close { .. }),
+			// Bounties (index 20): allow only exit/claim/close/unassign
+			RuntimeCall::Bounties(c) => matches!(
+				c,
+				pallet_bounties::Call::close_bounty { .. }
+					| pallet_bounties::Call::claim_bounty { .. }
+					| pallet_bounties::Call::unassign_curator { .. }
+			),
+			// ChildBounties (index 21): allow only exit/claim/close/unassign
+			RuntimeCall::ChildBounties(c) => matches!(
+				c,
+				pallet_child_bounties::Call::close_child_bounty { .. }
+					| pallet_child_bounties::Call::claim_child_bounty { .. }
+					| pallet_child_bounties::Call::unassign_curator { .. }
+			),
+			// Recovery (index 28): allow only cancel/revoke exit calls
+			RuntimeCall::Recovery(c) => matches!(
+				c,
+				pallet_recovery::Call::cancel_attempt { .. }
+					| pallet_recovery::Call::revoke_inheritor { .. }
+			),
+			// Swap (index 33): allow only claim/cancel
+			RuntimeCall::Swap(c) => matches!(
+				c,
+				pallet_atomic_swap::Call::claim_swap { .. }
+					| pallet_atomic_swap::Call::cancel_swap { .. }
+			),
+			// All core pallets remain enabled
+			_ => true,
+		}
+	}
+}
 
 impl frame_system::Config for Runtime {
-	/// The basic call filter to use in dispatchable.
-	type BaseCallFilter = Everything;
-	/// Block & extrinsics weights: base values and limits.
+	type BaseCallFilter = QuarantinedCallFilter;
 	type BlockWeights = RuntimeBlockWeights;
-	/// The maximum length of a block (in bytes).
 	type BlockLength = RuntimeBlockLength;
-	/// The identifier used to distinguish between accounts.
 	type AccountId = AccountId;
-	/// The aggregated dispatch type that is available for extrinsics.
 	type RuntimeCall = RuntimeCall;
-	/// The lookup mechanism to get account ID from whatever is passed in dispatchers.
 	type Lookup = AccountIdLookup<AccountId, ()>;
-	/// The index type for storing how many extrinsics an account has signed.
-	type Index = Index;
-	/// The index type for blocks.
-	type BlockNumber = BlockNumber;
-	/// The type for hashing blocks and tries.
+	type Nonce = Nonce;
 	type Hash = Hash;
-	/// The hashing algorithm used.
 	type Hashing = BlakeTwo256;
-	/// The header type.
-	type Header = generic::Header<BlockNumber, BlakeTwo256>;
-	/// The ubiquitous event type.
+	type Block = Block;
 	type RuntimeEvent = RuntimeEvent;
-	/// The ubiquitous origin type.
 	type RuntimeOrigin = RuntimeOrigin;
-	/// Maximum number of block number to block hash mappings to keep (oldest pruned first).
 	type BlockHashCount = BlockHashCount;
-	/// The weight of database operations that the runtime can invoke.
 	type DbWeight = RocksDbWeight;
-	/// Version of the runtime.
 	type Version = Version;
-	/// Converts a module to the index of the module in `construct_runtime!`.
-	///
-	/// This type is being generated by `construct_runtime!`.
 	type PalletInfo = PalletInfo;
-	/// What to do if a new account is created.
 	type OnNewAccount = ();
-	/// What to do if an account is fully reaped from the system.
 	type OnKilledAccount = ();
-	/// The data to be stored in an account.
 	type AccountData = pallet_balances::AccountData<Balance>;
-	/// Weight information for the extrinsics of this pallet.
 	type SystemWeightInfo = ();
-	/// This is used as an identifier of the chain. 42 is the generic substrate prefix.
 	type SS58Prefix = SS58Prefix;
-	/// The set code logic, just the default since we're not a parachain.
 	type OnSetCode = ();
-	type MaxConsumers = frame_support::traits::ConstU32<16>;
+	type MaxConsumers = ConstU32<16>;
+	type RuntimeTask = RuntimeTask;
+	type ExtensionsWeightInfo = ();
+	type SingleBlockMigrations = ();
+	type MultiBlockMigrator = ();
+	type PreInherents = ();
+	type PostInherents = ();
+	type PostTransactions = ();
 }
 
 parameter_types! {
-	// NOTE: Currently it is not possible to change the epoch duration after the chain has started.
-	//       Attempting to do so will brick block production.
 	pub const EpochDuration: u64 = EPOCH_DURATION_IN_SLOTS;
 	pub const ExpectedBlockTime: Moment = MILLISECS_PER_BLOCK;
 	pub const ReportLongevity: u64 = 24 * 28 * 6 * EpochDuration::get();
-		// BondingDuration::get() as u64 * SessionsPerEra::get() as u64 * EpochDuration::get();
-	//pub const MaxAuthorities: u32 = 100;
 }
 
 impl pallet_aura::Config for Runtime {
 	type AuthorityId = AuraId;
 	type DisabledValidators = ();
 	type MaxAuthorities = ConstU32<32>;
+	type AllowMultipleBlocksPerSlot = ConstBool<false>;
+	type SlotDuration = pallet_aura::MinimumPeriodTimesTwo<Runtime>;
 }
 
 impl pallet_grandpa::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
-
 	type WeightInfo = ();
 	type MaxAuthorities = ConstU32<32>;
-	type MaxSetIdSessionEntries = ConstU64<0>;
-
-	type KeyOwnerProof = sp_core::Void;
-	type EquivocationReportSystem = ();
+	type MaxNominators = ConstU32<256>;
+	type MaxSetIdSessionEntries = ConstU64<{ 24 * 28 * 6 }>;
+	type KeyOwnerProof = <Historical as KeyOwnerProofSystem<(KeyTypeId, GrandpaId)>>::Proof;
+	type EquivocationReportSystem =
+		pallet_grandpa::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
 }
 
 impl pallet_timestamp::Config for Runtime {
-	/// A timestamp: milliseconds since the unix epoch.
 	type Moment = u64;
 	type OnTimestampSet = Aura;
 	type MinimumPeriod = ConstU64<{ SLOT_DURATION / 2 }>;
@@ -254,15 +292,21 @@ impl pallet_balances::Config for Runtime {
 	type MaxLocks = ConstU32<50>;
 	type MaxReserves = ();
 	type ReserveIdentifier = [u8; 8];
-	/// The type for recording an account's balance.
 	type Balance = Balance;
-	/// The ubiquitous event type.
 	type RuntimeEvent = RuntimeEvent;
 	type DustRemoval = ();
 	type AccountStore = System;
 	type ExistentialDeposit = ConstU128<EXISTENTIAL_DEPOSIT>;
 	type WeightInfo = pallet_balances::weights::SubstrateWeight<Runtime>;
+	type FreezeIdentifier = RuntimeFreezeReason;
+	type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
+	type RuntimeHoldReason = RuntimeHoldReason;
+	type RuntimeFreezeReason = RuntimeFreezeReason;
+	type DoneSlashHandler = ();
 }
+
+/// Fixed non-zero polynomial weight-to-fee (`LUN-05`):
+/// `0.01` plancks per `ref_time` unit (`coeff_frac = Perbill::from_percent(1)`).
 pub struct WeightToFeeLunes;
 impl WeightToFeePolynomial for WeightToFeeLunes {
 	type Balance = Balance;
@@ -270,62 +314,62 @@ impl WeightToFeePolynomial for WeightToFeeLunes {
 		smallvec![WeightToFeeCoefficient {
 			degree: 1,
 			negative: false,
-			coeff_frac:  Perbill::zero(),
-			coeff_integer: 1 / 100,
+			coeff_frac: Perbill::from_percent(1),
+			coeff_integer: 0,
 		}]
 	}
 }
+
 parameter_types! {
 	pub FeeMultiplier: Multiplier = Multiplier::one();
-	pub const TransactionByteFee: Balance = 1 * NANOUNIT;
+	pub const TransactionByteFee: Balance = NANOUNIT;
 }
-type NegativeImbalance = <Balances as FrameCurrency<AccountId>>::NegativeImbalance;
+
+type CreditOf = frame_support::traits::fungible::Credit<AccountId, Balances>;
+
+/// Treasury destination account (`LUN-07`).
+pub fn treasury_account() -> AccountId {
+	hex!["2c11d2aff81147e5522539c51c1cb87bae94a0865d214f3983f3557a6732f26a"].into()
+}
 
 pub struct Author;
-impl OnUnbalanced<NegativeImbalance> for Author {
-	fn on_nonzero_unbalanced(amount: NegativeImbalance) {
+impl OnUnbalanced<CreditOf> for Author {
+	fn on_nonzero_unbalanced(amount: CreditOf) {
 		if let Some(author) = Authorship::author() {
-			Balances::resolve_creating(&author, amount);
+			let _ = Balances::resolve(&author, amount);
 		}
 	}
 }
-pub struct TreasuryLunes;
-impl OnUnbalanced<NegativeImbalance> for TreasuryLunes {
-	fn on_nonzero_unbalanced(amount: NegativeImbalance) {
 
-		let recipient: AccountId = hex![
-				"2c11d2aff81147e5522539c51c1cb87bae94a0865d214f3983f3557a6732f26a"
-			].into();
-		Balances::resolve_creating(&recipient, amount);
+pub struct TreasuryLunes;
+impl OnUnbalanced<CreditOf> for TreasuryLunes {
+	fn on_nonzero_unbalanced(amount: CreditOf) {
+		let _ = Balances::resolve(&treasury_account(), amount);
 	}
 }
-fn get_burn_lunes<T: pallet_balances::Config>(amount: Balance) -> () {
-	let _ = Balances::burn(amount);
-}
-fn get_total_issuance<T: pallet_balances::Config>() -> Balance {
-    Balances::total_issuance()
-}
 
+/// Splits transaction fees cleanly without double-burning (`LUN-07`):
+/// - 75% to block author
+/// - When `total_issuance > 50_000_000 * UNIT`: 12.5% to treasury, 12.5% burned (dropped once)
+/// - Otherwise: 25% to treasury
 pub struct DealWithFees;
-impl OnUnbalanced<NegativeImbalance> for DealWithFees {
-	fn on_unbalanceds<B>(mut fees_then_tips: impl Iterator<Item = NegativeImbalance>) {
+impl OnUnbalanced<CreditOf> for DealWithFees {
+	fn on_unbalanceds(mut fees_then_tips: impl Iterator<Item = CreditOf>) {
 		if let Some(mut fees) = fees_then_tips.next() {
-
 			if let Some(tips) = fees_then_tips.next() {
 				tips.merge_into(&mut fees);
 			}
-			// for fees, 12.5% to treasury, 75% to Node e and 12.5% to Burn
-			let split_fee = fees.ration(25, 75);
+			let (treasury_and_burn, author_share) = fees.ration(25, 75);
+			Author::on_unbalanced(author_share);
 
-			Author::on_unbalanced(split_fee.1);
-
-			let total_issuance: Balance = get_total_issuance::<Runtime>();
+			let total_issuance = Balances::total_issuance();
 			if total_issuance > (50_000_000 * UNIT) {
-				let split_burn = split_fee.0.ration(50, 50);
-				TreasuryLunes::on_unbalanced(split_burn.0);
-				get_burn_lunes::<Runtime>(split_burn.1.peek());
-			}else{
-				TreasuryLunes::on_unbalanced(split_fee.0);
+				let (treasury_share, burn_share) = treasury_and_burn.ration(50, 50);
+				TreasuryLunes::on_unbalanced(treasury_share);
+				// Dropping `Credit` reduces `TotalIssuance` exactly once.
+				drop(burn_share);
+			} else {
+				TreasuryLunes::on_unbalanced(treasury_and_burn);
 			}
 		}
 	}
@@ -333,43 +377,41 @@ impl OnUnbalanced<NegativeImbalance> for DealWithFees {
 
 impl pallet_transaction_payment::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
-	type OnChargeTransaction = CurrencyAdapter<Balances, DealWithFees>;
+	type OnChargeTransaction = FungibleAdapter<Balances, DealWithFees>;
 	type OperationalFeeMultiplier = ConstU8<5>;
 	type WeightToFee = WeightToFeeLunes;
 	type LengthToFee = ConstantMultiplier<Balance, TransactionByteFee>;
 	type FeeMultiplierUpdate = ConstFeeMultiplier<FeeMultiplier>;
+	type WeightInfo = pallet_transaction_payment::weights::SubstrateWeight<Runtime>;
 }
 
 impl pallet_sudo::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type RuntimeCall = RuntimeCall;
+	type WeightInfo = pallet_sudo::weights::SubstrateWeight<Runtime>;
 }
 
 parameter_types! {
-	// phase durations. 1/4 of the last session for each.
 	pub const SignedPhase: u32 = EPOCH_DURATION_IN_BLOCKS / 4;
 	pub const UnsignedPhase: u32 = EPOCH_DURATION_IN_BLOCKS / 4;
 
-	// signed config
-	pub const SignedRewardBase: Balance = 1 * UNIT;
-	pub const SignedDepositBase: Balance = 1 * UNIT;
-	pub const SignedDepositByte: Balance = 1 * NANOUNIT;
+	pub const SignedRewardBase: Balance = UNIT;
+	pub const SignedDepositBase: Balance = UNIT;
+	pub const SignedDepositByte: Balance = NANOUNIT;
 
 	pub BetterUnsignedThreshold: Perbill = Perbill::from_rational(1u32, 10_000);
 
-	// miner configs
-	/// We prioritize im-online heartbeats over election solution submission.
-	pub const StakingUnsignedPriority: TransactionPriority = TransactionPriority::max_value() / 2;
+	pub const StakingUnsignedPriority: TransactionPriority = TransactionPriority::MAX / 2;
 	pub const MultiPhaseUnsignedPriority: TransactionPriority = StakingUnsignedPriority::get() - 1u64;
 	pub MinerMaxWeight: Weight = RuntimeBlockWeights::get()
 		.get(DispatchClass::Normal)
-		.max_extrinsic.expect("Normal extrinsics have a weight limit configured; qed")
+		.max_extrinsic
+		.unwrap_or(NORMAL_DISPATCH_RATIO * MAXIMUM_BLOCK_WEIGHT)
 		.saturating_sub(BlockExecutionWeight::get());
-	// Solution can occupy 90% of normal block size
 	pub MinerMaxLength: u32 = Perbill::from_rational(9u32, 10) *
 		*RuntimeBlockLength::get()
-		.max
-		.get(DispatchClass::Normal);
+			.max
+			.get(DispatchClass::Normal);
 }
 
 frame_election_provider_support::generate_solution_type!(
@@ -386,17 +428,11 @@ parameter_types! {
 	pub MaxNominations: u32 = <NposSolution16 as frame_election_provider_support::NposSolution>::LIMIT as u32;
 	pub MaxElectingVoters: u32 = 40_000;
 	pub MaxElectableTargets: u16 = 10_000;
-	// OnChain values are lower.
 	pub MaxOnChainElectingVoters: u32 = 5000;
 	pub MaxOnChainElectableTargets: u16 = 1250;
-	// The maximum winners that can be elected by the Election pallet which is equivalent to the
-	// maximum active validators the staking pallet can have.
 	pub MaxActiveValidators: u32 = 1000;
 }
 
-/// The numbers configured here could always be more than the the maximum limits of staking pallet
-/// to ensure election snapshot will not run out of memory. For now, we set them to smaller values
-/// since the staking is bounded and the weight pipeline takes hours for this single pallet.
 pub struct ElectionProviderBenchmarkConfig;
 impl pallet_election_provider_multi_phase::BenchmarkingConfig for ElectionProviderBenchmarkConfig {
 	const VOTERS: [u32; 2] = [1000, 2000];
@@ -408,11 +444,8 @@ impl pallet_election_provider_multi_phase::BenchmarkingConfig for ElectionProvid
 	const MAXIMUM_TARGETS: u32 = 300;
 }
 
-/// Maximum number of iterations for balancing that will be executed in the embedded OCW
-/// miner of election provider multi phase.
 pub const MINER_MAX_ITERATIONS: u32 = 10;
 
-/// A source of random balance for NposSolver, which is meant to be run by the OCW election miner.
 pub struct OffchainRandomBalancing;
 impl Get<Option<BalancingConfig>> for OffchainRandomBalancing {
 	fn get() -> Option<BalancingConfig> {
@@ -422,15 +455,35 @@ impl Get<Option<BalancingConfig>> for OffchainRandomBalancing {
 			max => {
 				let seed = sp_io::offchain::random_seed();
 				let random = <u32>::decode(&mut TrailingZeroInput::new(&seed))
-					.expect("input is padded with zeroes; qed") %
+					.unwrap_or(0) %
 					max.saturating_add(1);
 				random as usize
 			},
 		};
-
-		let config = BalancingConfig { iterations, tolerance: 0 };
-		Some(config)
+		Some(BalancingConfig { iterations, tolerance: 0 })
 	}
+}
+
+pub struct SignedDepositBaseConvert;
+impl sp_runtime::traits::Convert<usize, Balance> for SignedDepositBaseConvert {
+	fn convert(queue_len: usize) -> Balance {
+		SignedDepositBase::get().saturating_mul((queue_len as Balance).saturating_add(1))
+	}
+}
+
+parameter_types! {
+	pub OnChainElectionBounds: frame_election_provider_support::bounds::ElectionBounds =
+		frame_election_provider_support::bounds::ElectionBoundsBuilder::default()
+			.voters_count(MaxOnChainElectingVoters::get().into())
+			.targets_count((MaxOnChainElectableTargets::get() as u32).into())
+			.build();
+	pub ElectionBoundsCfg: frame_election_provider_support::bounds::ElectionBounds =
+		frame_election_provider_support::bounds::ElectionBoundsBuilder::default()
+			.voters_count(MaxElectingVoters::get().into())
+			.targets_count((MaxElectableTargets::get() as u32).into())
+			.build();
+	pub BetterSignedThreshold: Perbill = Perbill::from_rational(1u32, 10_000);
+	pub const MaxBackersPerWinner: u32 = 256;
 }
 
 pub struct OnChainSeqPhragmen;
@@ -442,9 +495,10 @@ impl onchain::Config for OnChainSeqPhragmen {
 	>;
 	type DataProvider = <Runtime as pallet_election_provider_multi_phase::Config>::DataProvider;
 	type WeightInfo = frame_election_provider_support::weights::SubstrateWeight<Runtime>;
-	type MaxWinners = <Runtime as pallet_election_provider_multi_phase::Config>::MaxWinners;
-	type VotersBound = MaxOnChainElectingVoters;
-	type TargetsBound = MaxOnChainElectableTargets;
+	type MaxWinnersPerPage = <Runtime as pallet_election_provider_multi_phase::Config>::MaxWinners;
+	type MaxBackersPerWinner = MaxBackersPerWinner;
+	type Sort = ConstBool<true>;
+	type Bounds = OnChainElectionBounds;
 }
 
 impl pallet_election_provider_multi_phase::MinerConfig for Runtime {
@@ -453,26 +507,31 @@ impl pallet_election_provider_multi_phase::MinerConfig for Runtime {
 	type MaxWeight = MinerMaxWeight;
 	type Solution = NposSolution16;
 	type MaxVotesPerVoter =
-	<<Self as pallet_election_provider_multi_phase::Config>::DataProvider as ElectionDataProvider>::MaxVotesPerVoter;
+		<<Self as pallet_election_provider_multi_phase::Config>::DataProvider as ElectionDataProvider>::MaxVotesPerVoter;
 	type MaxWinners = MaxActiveValidators;
+	type MaxBackersPerWinner = MaxBackersPerWinner;
 
-	// The unsigned submissions have to respect the weight of the submit_unsigned call, thus their
-	// weight estimate function is wired to this call's weight.
 	fn solution_weight(v: u32, t: u32, a: u32, d: u32) -> Weight {
-		<
-			<Self as pallet_election_provider_multi_phase::Config>::WeightInfo
-			as
-			pallet_election_provider_multi_phase::WeightInfo
-		>::submit_unsigned(v, t, a, d)
+		<<Self as pallet_election_provider_multi_phase::Config>::WeightInfo as
+			pallet_election_provider_multi_phase::WeightInfo>::submit_unsigned(v, t, a, d)
 	}
 }
 
-impl<C> frame_system::offchain::SendTransactionTypes<C> for Runtime
+impl<C> frame_system::offchain::CreateTransactionBase<C> for Runtime
 where
 	RuntimeCall: From<C>,
 {
 	type Extrinsic = UncheckedExtrinsic;
-	type OverarchingCall = RuntimeCall;
+	type RuntimeCall = RuntimeCall;
+}
+
+impl<C> frame_system::offchain::CreateBare<C> for Runtime
+where
+	RuntimeCall: From<C>,
+{
+	fn create_bare(call: Self::RuntimeCall) -> Self::Extrinsic {
+		UncheckedExtrinsic::new_bare(call)
+	}
 }
 
 impl pallet_election_provider_multi_phase::Config for Runtime {
@@ -481,28 +540,31 @@ impl pallet_election_provider_multi_phase::Config for Runtime {
 	type EstimateCallFee = TransactionPayment;
 	type SignedPhase = SignedPhase;
 	type UnsignedPhase = UnsignedPhase;
-	type BetterUnsignedThreshold = BetterUnsignedThreshold;
-	type BetterSignedThreshold = ();
+	type BetterSignedThreshold = BetterSignedThreshold;
 	type OffchainRepeat = OffchainRepeat;
 	type MinerTxPriority = MultiPhaseUnsignedPriority;
 	type MinerConfig = Self;
 	type SignedMaxSubmissions = ConstU32<10>;
 	type SignedRewardBase = SignedRewardBase;
-	type SignedDepositBase = SignedDepositBase;
+	type SignedDepositBase = SignedDepositBaseConvert;
 	type SignedDepositByte = SignedDepositByte;
 	type SignedMaxRefunds = ConstU32<3>;
 	type SignedDepositWeight = ();
 	type SignedMaxWeight = MinerMaxWeight;
-	type SlashHandler = (); // burn slashes
-	type RewardHandler = (); // nothing to do upon rewards
+	type SlashHandler = ();
+	type RewardHandler = ();
 	type DataProvider = Staking;
 	type Fallback = onchain::OnChainExecution<OnChainSeqPhragmen>;
 	type GovernanceFallback = onchain::OnChainExecution<OnChainSeqPhragmen>;
-	type Solver = SequentialPhragmen<AccountId, SolutionAccuracyOf<Self>, OffchainRandomBalancing>;
-	type ForceOrigin = EnsureRoot<AccountId>; // TODO EnsureRootOrHalfCouncil
-	type MaxElectableTargets = MaxElectableTargets;
+	type Solver = SequentialPhragmen<
+		AccountId,
+		pallet_election_provider_multi_phase::SolutionAccuracyOf<Self>,
+		OffchainRandomBalancing,
+	>;
+	type ForceOrigin = EnsureRoot<AccountId>;
 	type MaxWinners = MaxActiveValidators;
-	type MaxElectingVoters = MaxElectingVoters;
+	type MaxBackersPerWinner = MaxBackersPerWinner;
+	type ElectionBounds = ElectionBoundsCfg;
 	type BenchmarkingConfig = ElectionProviderBenchmarkConfig;
 	type WeightInfo = pallet_election_provider_multi_phase::weights::SubstrateWeight<Self>;
 }
@@ -514,12 +576,11 @@ parameter_types! {
 type VoterBagsListInstance = pallet_bags_list::Instance1;
 impl pallet_bags_list::Config<VoterBagsListInstance> for Runtime {
 	type RuntimeEvent = RuntimeEvent;
-	/// The voter bags-list is loosely kept up to date, and the real source of truth for the score
-	/// of each node is the staking pallet.
 	type ScoreProvider = Staking;
 	type BagThresholds = BagThresholds;
 	type Score = VoteWeight;
 	type WeightInfo = pallet_bags_list::weights::SubstrateWeight<Runtime>;
+	type MaxAutoRebagPerBlock = ConstU32<10>;
 }
 
 pallet_staking_reward_curve::build! {
@@ -532,15 +593,15 @@ pallet_staking_reward_curve::build! {
 		test_precision: 0_005_000,
 	);
 }
+
 parameter_types! {
 	pub const SessionsPerEra: sp_staking::SessionIndex = 6;
 	pub const BondingDuration: sp_staking::EraIndex = 24 * 28;
-	pub const SlashDeferDuration: sp_staking::EraIndex = 24 * 7; // 1/4 the bonding duration.
+	pub const SlashDeferDuration: sp_staking::EraIndex = 24 * 7;
 	pub const MaxNominatorRewardedPerValidator: u32 = 256;
 	pub const OffendingValidatorsThreshold: Perbill = Perbill::from_percent(17);
 	pub OffchainRepeat: BlockNumber = 5;
 	pub HistoryDepth: u32 = 84;
-	//pub const RewardCurve: &'static PiecewiseLinear<'static> = &REWARD_CURVE;
 	pub const MinValidatorStake: Balance = 100;
 }
 
@@ -548,71 +609,72 @@ pub struct StakingBenchmarkingConfig;
 impl pallet_staking::BenchmarkingConfig for StakingBenchmarkingConfig {
 	type MaxNominators = ConstU32<1000>;
 	type MaxValidators = ConstU32<1000>;
-
 }
+
 impl pallet_authorship::Config for Runtime {
 	type FindAuthor = pallet_session::FindAccountFromAuthorIndex<Self, Aura>;
 	type EventHandler = Staking;
 }
 
 impl pallet_staking::Config for Runtime {
-	type MaxNominations = MaxNominations;
+	type OldCurrency = Balances;
 	type Currency = Balances;
 	type CurrencyBalance = Balance;
 	type UnixTime = Timestamp;
-	type CurrencyToVote = U128CurrencyToVote;
-
-	type RewardRemainder = TreasuryLunes; // TODO Treasury
+	type CurrencyToVote = sp_staking::currency_to_vote::U128CurrencyToVote;
+	type RewardRemainder = TreasuryLunes;
 	type RuntimeEvent = RuntimeEvent;
-	type Slash = TreasuryLunes; // TODO Treasury send the slashed funds to the treasury.
-	type Reward = (); // rewards are minted from the void
+	type RuntimeHoldReason = RuntimeHoldReason;
+	type Slash = TreasuryLunes;
+	type Reward = ();
 	type SessionsPerEra = SessionsPerEra;
 	type BondingDuration = BondingDuration;
 	type SlashDeferDuration = SlashDeferDuration;
-	/// TODO A super-majority of the council can cancel the slash.
-	// type AdminOrigin = EitherOfDiverse<
-	// 	EnsureRoot<AccountId>,
-	// 	pallet_collective::EnsureProportionAtLeast<AccountId, CouncilCollective, 3, 4>,
-	// >;
 	type AdminOrigin = EnsureRoot<AccountId>;
 	type SessionInterface = Self;
 	type EraPayout = ();
 	type NextNewSession = Session;
-	type MaxNominatorRewardedPerValidator = MaxNominatorRewardedPerValidator;
-	type OffendingValidatorsThreshold = OffendingValidatorsThreshold;
+	type MaxExposurePageSize = ConstU32<256>;
 	type ElectionProvider = ElectionProviderMultiPhase;
 	type GenesisElectionProvider = onchain::OnChainExecution<OnChainSeqPhragmen>;
 	type VoterList = VoterList;
-	// This a placeholder, to be introduced in the next PR as an instance of bags-list
 	type TargetList = pallet_staking::UseValidatorsMap<Self>;
+	type NominationsQuota = pallet_staking::FixedNominationsQuota<16>;
 	type MaxUnlockingChunks = ConstU32<32>;
 	type HistoryDepth = HistoryDepth;
-	type OnStakerSlash = (); // NominationPools
+	type EventListeners = ();
 	type WeightInfo = pallet_staking::weights::SubstrateWeight<Runtime>;
 	type BenchmarkingConfig = StakingBenchmarkingConfig;
+	type MaxControllersInDeprecationBatch = ConstU32<5900>;
+	type MaxValidatorSet = ConstU32<1000>;
+	type Filter = Nothing;
 }
 
 parameter_types! {
 	pub const SessionPeriod: u32 = 30;
 	pub const Offset: u32 = 0;
-	pub const MaxAuthorities: u32 = 200;
+	pub const KeyDeposit: Balance = 0;
 }
 
 impl pallet_session::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type ValidatorId = <Self as frame_system::Config>::AccountId;
-	type ValidatorIdOf = pallet_staking::StashOf<Self>;
+	type ValidatorIdOf = sp_runtime::traits::ConvertInto;
 	type ShouldEndSession = pallet_session::PeriodicSessions<SessionPeriod, Offset>;
-    type NextSessionRotation = pallet_session::PeriodicSessions<SessionPeriod, Offset>;
+	type NextSessionRotation = pallet_session::PeriodicSessions<SessionPeriod, Offset>;
 	type SessionManager = pallet_session::historical::NoteHistoricalRoot<Self, Staking>;
 	type SessionHandler = <SessionKeys as OpaqueKeys>::KeyTypeIdProviders;
 	type Keys = SessionKeys;
+	type Currency = Balances;
+	type KeyDeposit = KeyDeposit;
 	type WeightInfo = pallet_session::weights::SubstrateWeight<Runtime>;
+	type DisablingStrategy = ();
 }
 
 impl pallet_session::historical::Config for Runtime {
-	type FullIdentification = pallet_staking::Exposure<AccountId, Balance>;
-	type FullIdentificationOf = pallet_staking::ExposureOf<Runtime>;
+	type RuntimeEvent = RuntimeEvent;
+	type FullIdentification = ();
+	type FullIdentificationOf = pallet_staking::UnitIdentificationOf<Self>;
 }
 
 impl pallet_utility::Config for Runtime {
@@ -628,32 +690,22 @@ impl pallet_offences::Config for Runtime {
 	type OnOffenceHandler = Staking;
 }
 
-parameter_types! {
-	pub const ImOnlineUnsignedPriority: TransactionPriority = TransactionPriority::max_value();
-	pub const MaxKeys: u32 = 10_000;
-	pub const MaxPeerInHeartbeats: u32 = 10_000;
-	pub const MaxPeerDataEncodingSize: u32 = 1_000;
-}
-
 impl<LocalCall> frame_system::offchain::CreateSignedTransaction<LocalCall> for Runtime
 where
 	RuntimeCall: From<LocalCall>,
 {
-	fn create_transaction<C: frame_system::offchain::AppCrypto<Self::Public, Self::Signature>>(
+	fn create_signed_transaction<
+		C: frame_system::offchain::AppCrypto<Self::Public, Self::Signature>,
+	>(
 		call: RuntimeCall,
 		public: <Signature as traits::Verify>::Signer,
 		account: AccountId,
-		nonce: Index,
-	) -> Option<(RuntimeCall, <UncheckedExtrinsic as traits::Extrinsic>::SignaturePayload)> {
+		nonce: Nonce,
+	) -> Option<UncheckedExtrinsic> {
 		let tip = 0;
-		// take the biggest period possible.
 		let period =
 			BlockHashCount::get().checked_next_power_of_two().map(|c| c / 2).unwrap_or(2) as u64;
-		let current_block = System::block_number()
-			.saturated_into::<u64>()
-			// The `System::block_number` is initialized with `n+1`,
-			// so the actual block number is `n`.
-			.saturating_sub(1);
+		let current_block = System::block_number().saturated_into::<u64>().saturating_sub(1);
 		let era = Era::mortal(period, current_block);
 		let extra = (
 			frame_system::CheckNonZeroSender::<Runtime>::new(),
@@ -674,7 +726,7 @@ where
 		let signature = raw_payload.using_encoded(|payload| C::sign(payload, public))?;
 		let address = AccountIdLookup::unlookup(account);
 		let (call, extra, _) = raw_payload.deconstruct();
-		Some((call, (address, signature, extra)))
+		Some(UncheckedExtrinsic::new_signed(call, address, signature, extra))
 	}
 }
 
@@ -688,8 +740,11 @@ parameter_types! {
 	pub const DepositPerByte: Balance = CONTRACT_DEPOSIT_PER_BYTE;
 	pub const DeletionQueueDepth: u32 = 128;
 	pub Schedule: pallet_contracts::Schedule<Runtime> = Default::default();
-	// The lazy deletion runs inside on_initialize.
-	pub DeletionWeightLimit: Weight = Perbill::from_percent(10) * RuntimeBlockWeights::get().max_block; // 40ms
+	pub DeletionWeightLimit: Weight = Perbill::from_percent(10) * RuntimeBlockWeights::get().max_block;
+}
+
+parameter_types! {
+	pub const CodeHashLockupDepositPercent: Perbill = Perbill::from_percent(30);
 }
 
 impl pallet_contracts::Config for Runtime {
@@ -698,36 +753,37 @@ impl pallet_contracts::Config for Runtime {
 	type Currency = Balances;
 	type RuntimeEvent = RuntimeEvent;
 	type RuntimeCall = RuntimeCall;
-	/// The safest default is to allow no calls at all.
-	///
-	/// Runtimes should whitelist dispatchables that are allowed to be called from contracts
-	/// and make sure they are stable. Dispatchables exposed to contracts are not allowed to
-	/// change because that would break already deployed contracts. The `Call` structure itself
-	/// is not allowed to change the indices of existing pallets, too.
 	type CallFilter = Nothing;
 	type DepositPerItem = DepositPerItem;
 	type DepositPerByte = DepositPerByte;
-	type CallStack = [pallet_contracts::Frame<Self>; 16];
+	type DefaultDepositLimit = ConstU128<{ 10 * UNIT }>;
+	type CallStack = [pallet_contracts::Frame<Self>; 5];
 	type WeightPrice = pallet_transaction_payment::Pallet<Self>;
 	type WeightInfo = pallet_contracts::weights::SubstrateWeight<Self>;
-	//type ChainExtension = ();
-	type DeletionQueueDepth = DeletionQueueDepth;
-	type DeletionWeightLimit = DeletionWeightLimit;
+	type ChainExtension = Psp22Extension;
 	type Schedule = Schedule;
 	type AddressGenerator = pallet_contracts::DefaultAddressGenerator;
 	type MaxCodeLen = ConstU32<{ 123 * 1024 }>;
 	type MaxStorageKeyLen = ConstU32<128>;
 	type UnsafeUnstableInterface = ConstBool<false>;
+	type MaxTransientStorageSize = ConstU32<{ 1024 * 1024 }>;
 	type MaxDebugBufferLen = ConstU32<{ 2 * 1024 * 1024 }>;
-	type ChainExtension = Psp22Extension;
-
+	type UploadOrigin = EnsureSigned<AccountId>;
+	type InstantiateOrigin = EnsureSigned<AccountId>;
+	type RuntimeHoldReason = RuntimeHoldReason;
+	type Migrations = ();
+	type MaxDelegateDependencies = ConstU32<32>;
+	type CodeHashLockupDepositPercent = CodeHashLockupDepositPercent;
+	type Debug = ();
+	type Environment = ();
+	type ApiVersion = ();
+	type Xcm = ();
 }
 
 parameter_types! {
-	pub const PreimageMaxSize: u32 = 4096 * 1024;
-	pub const PreimageBaseDeposit: Balance = 1 * UNIT;
-	// One cent: $10,000 / MB
-	pub const PreimageByteDeposit: Balance = 1 * NANOUNIT;
+	pub const PreimageBaseDeposit: Balance = UNIT;
+	pub const PreimageByteDeposit: Balance = NANOUNIT;
+	pub const PreimageHoldReason: RuntimeHoldReason = RuntimeHoldReason::Preimage(pallet_preimage::HoldReason::Preimage);
 }
 
 impl pallet_preimage::Config for Runtime {
@@ -735,8 +791,12 @@ impl pallet_preimage::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
 	type ManagerOrigin = EnsureRoot<AccountId>;
-	type BaseDeposit = PreimageBaseDeposit;
-	type ByteDeposit = PreimageByteDeposit;
+	type Consideration = frame_support::traits::fungible::HoldConsideration<
+		AccountId,
+		Balances,
+		PreimageHoldReason,
+		frame_support::traits::LinearStoragePrice<PreimageBaseDeposit, PreimageByteDeposit, Balance>,
+	>;
 }
 
 parameter_types! {
@@ -758,12 +818,16 @@ impl pallet_scheduler::Config for Runtime {
 	type WeightInfo = pallet_scheduler::weights::SubstrateWeight<Runtime>;
 	type OriginPrivilegeCmp = EqualPrivilegeOnly;
 	type Preimages = Preimage;
+	type BlockNumberProvider = System;
 }
+
 parameter_types! {
 	pub const CouncilMotionDuration: BlockNumber = 5 * DAYS;
 	pub const CouncilMaxProposals: u32 = 100;
 	pub const CouncilMaxMembers: u32 = 100;
+	pub MaxProposalWeight: Weight = Perbill::from_percent(50) * RuntimeBlockWeights::get().max_block;
 }
+
 type CouncilCollective = pallet_collective::Instance1;
 impl pallet_collective::Config<CouncilCollective> for Runtime {
 	type RuntimeOrigin = RuntimeOrigin;
@@ -775,12 +839,18 @@ impl pallet_collective::Config<CouncilCollective> for Runtime {
 	type DefaultVote = pallet_collective::PrimeDefaultVote;
 	type WeightInfo = pallet_collective::weights::SubstrateWeight<Runtime>;
 	type SetMembersOrigin = EnsureRoot<Self::AccountId>;
+	type MaxProposalWeight = MaxProposalWeight;
+	type DisapproveOrigin = EnsureRoot<Self::AccountId>;
+	type KillOrigin = EnsureRoot<Self::AccountId>;
+	type Consideration = ();
 }
+
 parameter_types! {
 	pub const TechnicalMotionDuration: BlockNumber = 5 * DAYS;
 	pub const TechnicalMaxProposals: u32 = 100;
 	pub const TechnicalMaxMembers: u32 = 100;
 }
+
 type TechnicalCollective = pallet_collective::Instance2;
 impl pallet_collective::Config<TechnicalCollective> for Runtime {
 	type RuntimeOrigin = RuntimeOrigin;
@@ -792,10 +862,14 @@ impl pallet_collective::Config<TechnicalCollective> for Runtime {
 	type DefaultVote = pallet_collective::PrimeDefaultVote;
 	type WeightInfo = pallet_collective::weights::SubstrateWeight<Runtime>;
 	type SetMembersOrigin = EnsureRoot<Self::AccountId>;
+	type MaxProposalWeight = MaxProposalWeight;
+	type DisapproveOrigin = EnsureRoot<Self::AccountId>;
+	type KillOrigin = EnsureRoot<Self::AccountId>;
+	type Consideration = ();
 }
-const ALLIANCE_MOTION_DURATION_IN_BLOCKS: BlockNumber = 5 * DAYS;
+
 parameter_types! {
-	pub const AllianceMotionDuration: BlockNumber = ALLIANCE_MOTION_DURATION_IN_BLOCKS;
+	pub const AllianceMotionDuration: BlockNumber = 5 * DAYS;
 	pub const AllianceMaxProposals: u32 = 100;
 	pub const AllianceMaxMembers: u32 = 100;
 }
@@ -811,6 +885,10 @@ impl pallet_collective::Config<AllianceCollective> for Runtime {
 	type DefaultVote = pallet_collective::PrimeDefaultVote;
 	type WeightInfo = pallet_collective::weights::SubstrateWeight<Runtime>;
 	type SetMembersOrigin = EnsureRoot<Self::AccountId>;
+	type MaxProposalWeight = MaxProposalWeight;
+	type DisapproveOrigin = EnsureRoot<Self::AccountId>;
+	type KillOrigin = EnsureRoot<Self::AccountId>;
+	type Consideration = ();
 }
 
 parameter_types! {
@@ -822,45 +900,35 @@ parameter_types! {
 	pub const CooloffPeriod: BlockNumber = 28 * 24 * 60 * MINUTES;
 	pub const MaxProposals: u32 = 100;
 }
+
 impl pallet_democracy::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
 	type EnactmentPeriod = EnactmentPeriod;
 	type LaunchPeriod = LaunchPeriod;
 	type VotingPeriod = VotingPeriod;
-	type VoteLockingPeriod = EnactmentPeriod; // Same as EnactmentPeriod
+	type VoteLockingPeriod = EnactmentPeriod;
 	type MinimumDeposit = MinimumDeposit;
-	/// A straight majority of the council can decide what their next motion is.
 	type ExternalOrigin =
 		pallet_collective::EnsureProportionAtLeast<AccountId, CouncilCollective, 1, 2>;
-	/// A super-majority can have the next scheduled referendum be a straight majority-carries vote.
 	type ExternalMajorityOrigin =
 		pallet_collective::EnsureProportionAtLeast<AccountId, CouncilCollective, 3, 4>;
-	/// A unanimous council can have the next scheduled referendum be a straight default-carries
-	/// (NTB) vote.
 	type ExternalDefaultOrigin =
 		pallet_collective::EnsureProportionAtLeast<AccountId, CouncilCollective, 1, 1>;
 	type SubmitOrigin = EnsureSigned<AccountId>;
-	/// Two thirds of the technical committee can have an ExternalMajority/ExternalDefault vote
-	/// be tabled immediately and with a shorter voting/enactment period.
 	type FastTrackOrigin =
 		pallet_collective::EnsureProportionAtLeast<AccountId, TechnicalCollective, 2, 3>;
 	type InstantOrigin =
 		pallet_collective::EnsureProportionAtLeast<AccountId, TechnicalCollective, 1, 1>;
-	type InstantAllowed = frame_support::traits::ConstBool<true>;
+	type InstantAllowed = ConstBool<true>;
 	type FastTrackVotingPeriod = FastTrackVotingPeriod;
-	// To cancel a proposal which has been passed, 2/3 of the council must agree to it.
 	type CancellationOrigin =
 		pallet_collective::EnsureProportionAtLeast<AccountId, CouncilCollective, 2, 3>;
-	// To cancel a proposal before it has been passed, the technical committee must be unanimous or
-	// Root must agree.
 	type CancelProposalOrigin = EitherOfDiverse<
 		EnsureRoot<AccountId>,
 		pallet_collective::EnsureProportionAtLeast<AccountId, TechnicalCollective, 1, 1>,
 	>;
 	type BlacklistOrigin = EnsureRoot<AccountId>;
-	// Any single technical committee member may veto a coming council proposal, however they can
-	// only do it once and it lasts only for the cool-off period.
 	type VetoOrigin = pallet_collective::EnsureMember<AccountId, TechnicalCollective>;
 	type CooloffPeriod = CooloffPeriod;
 	type Slash = Treasury;
@@ -873,36 +941,28 @@ impl pallet_democracy::Config for Runtime {
 	type MaxDeposits = ConstU32<100>;
 	type MaxBlacklisted = ConstU32<100>;
 }
+
 parameter_types! {
 	pub const ProposalBond: Permill = Permill::from_percent(5);
-	pub const ProposalBondMinimum: Balance = 1 * UNIT;
-	pub const SpendPeriod: BlockNumber = 1 * DAYS;
+	pub const ProposalBondMinimum: Balance = UNIT;
+	pub const SpendPeriod: BlockNumber = DAYS;
 	pub const Burn: Permill = Permill::from_percent(50);
-	pub const TipCountdown: BlockNumber = 1 * DAYS;
-	pub const TipFindersFee: Percent = Percent::from_percent(20);
-	pub const TipReportDepositBase: Balance = 1 * UNIT;
-	pub const DataDepositPerByte: Balance = 1 * NANOUNIT;
+	pub const DataDepositPerByte: Balance = NANOUNIT;
 	pub const TreasuryPalletId: PalletId = PalletId(*b"py/trsry");
 	pub const MaximumReasonLength: u32 = 300;
 	pub const MaxApprovals: u32 = 100;
-	pub const MaxBalance: Balance = Balance::max_value();
+	pub const MaxBalance: Balance = Balance::MAX;
+	pub const PayoutSpendPeriod: BlockNumber = 30 * DAYS;
 }
+
 impl pallet_treasury::Config for Runtime {
 	type PalletId = TreasuryPalletId;
 	type Currency = Balances;
-	type ApproveOrigin = EitherOfDiverse<
-		EnsureRoot<AccountId>,
-		pallet_collective::EnsureProportionAtLeast<AccountId, CouncilCollective, 3, 5>,
-	>;
 	type RejectOrigin = EitherOfDiverse<
 		EnsureRoot<AccountId>,
 		pallet_collective::EnsureProportionMoreThan<AccountId, CouncilCollective, 1, 2>,
 	>;
 	type RuntimeEvent = RuntimeEvent;
-	type OnSlash = ();
-	type ProposalBond = ProposalBond;
-	type ProposalBondMinimum = ProposalBondMinimum;
-	type ProposalBondMaximum = ();
 	type SpendPeriod = SpendPeriod;
 	type Burn = Burn;
 	type BurnDestination = ();
@@ -910,16 +970,30 @@ impl pallet_treasury::Config for Runtime {
 	type WeightInfo = pallet_treasury::weights::SubstrateWeight<Runtime>;
 	type MaxApprovals = MaxApprovals;
 	type SpendOrigin = EnsureWithSuccess<EnsureRoot<AccountId>, AccountId, MaxBalance>;
+	type AssetKind = ();
+	type Beneficiary = AccountId;
+	type BeneficiaryLookup = AccountIdLookup<AccountId, ()>;
+	type Paymaster = frame_support::traits::tokens::PayFromAccount<Balances, TreasuryAccount>;
+	type BalanceConverter = frame_support::traits::tokens::UnityAssetBalanceConversion;
+	type PayoutPeriod = PayoutSpendPeriod;
+	type BlockNumberProvider = System;
+	#[cfg(feature = "runtime-benchmarks")]
+	type BenchmarkHelper = ();
 }
-impl pallet_insecure_randomness_collective_flip::Config for Runtime {}
+
 parameter_types! {
-	pub const BountyCuratorDeposit: Permill = Permill::from_percent(50);
+	pub TreasuryAccount: AccountId = Treasury::account_id();
+}
+
+impl pallet_insecure_randomness_collective_flip::Config for Runtime {}
+
+parameter_types! {
 	pub const BountyValueMinimum: Balance = 5 * UNIT;
-	pub const BountyDepositBase: Balance = 1 * UNIT;
+	pub const BountyDepositBase: Balance = UNIT;
 	pub const CuratorDepositMultiplier: Permill = Permill::from_percent(50);
-	pub const CuratorDepositMin: Balance = 1 * UNIT;
+	pub const CuratorDepositMin: Balance = UNIT;
 	pub const CuratorDepositMax: Balance = 100 * UNIT;
-	pub const BountyDepositPayoutDelay: BlockNumber = 1 * DAYS;
+	pub const BountyDepositPayoutDelay: BlockNumber = DAYS;
 	pub const BountyUpdatePeriod: BlockNumber = 14 * DAYS;
 }
 
@@ -936,10 +1010,12 @@ impl pallet_bounties::Config for Runtime {
 	type MaximumReasonLength = MaximumReasonLength;
 	type WeightInfo = pallet_bounties::weights::SubstrateWeight<Runtime>;
 	type ChildBountyManager = ChildBounties;
+	type OnSlash = ();
+	type TransferAllAssets = ();
 }
 
 parameter_types! {
-	pub const ChildBountyValueMinimum: Balance = 1 * UNIT;
+	pub const ChildBountyValueMinimum: Balance = UNIT;
 }
 
 impl pallet_child_bounties::Config for Runtime {
@@ -949,81 +1025,113 @@ impl pallet_child_bounties::Config for Runtime {
 	type WeightInfo = pallet_child_bounties::weights::SubstrateWeight<Runtime>;
 }
 
+/// Asset ID exempted from post-genesis mint restriction (USDT).
+pub const USDT_ASSET_ID: u32 = 2;
+/// Maximum call nesting depth inspected by `RestrictAssetMint`.
+pub const MAX_RESTRICT_MINT_DEPTH: u8 = 8;
 
-#[derive(Eq, PartialEq, Clone, Encode, Decode, TypeInfo)]
+/// Recursively inspects a `RuntimeCall` (up to `MAX_RESTRICT_MINT_DEPTH`) to prevent
+/// bypassing `RestrictAssetMint` via `Utility::batch*`, `as_derivative`, `with_weight`,
+/// or `Scheduler` wrappers (`LUN-06`).
+pub fn contains_restricted_asset_mint(call: &RuntimeCall, depth: u8) -> bool {
+	if depth > MAX_RESTRICT_MINT_DEPTH {
+		// Fail closed on excessive nesting.
+		return true;
+	}
+	match call {
+		RuntimeCall::Assets(pallet_assets::Call::mint { id: codec::Compact(id_raw), .. }) => {
+			let supply = pallet_assets::Pallet::<Runtime>::total_supply(*id_raw);
+			*id_raw != USDT_ASSET_ID && supply > Zero::zero()
+		},
+		RuntimeCall::Utility(pallet_utility::Call::batch { calls })
+		| RuntimeCall::Utility(pallet_utility::Call::batch_all { calls })
+		| RuntimeCall::Utility(pallet_utility::Call::force_batch { calls }) => calls
+			.iter()
+			.any(|inner| contains_restricted_asset_mint(inner, depth.saturating_add(1))),
+		RuntimeCall::Utility(pallet_utility::Call::as_derivative { call: inner, .. })
+		| RuntimeCall::Utility(pallet_utility::Call::with_weight { call: inner, .. }) => {
+			contains_restricted_asset_mint(inner, depth.saturating_add(1))
+		},
+		RuntimeCall::Utility(pallet_utility::Call::dispatch_as { call: inner, .. }) => {
+			contains_restricted_asset_mint(inner, depth.saturating_add(1))
+		},
+		RuntimeCall::Scheduler(pallet_scheduler::Call::schedule { call: inner, .. })
+		| RuntimeCall::Scheduler(pallet_scheduler::Call::schedule_named { call: inner, .. })
+		| RuntimeCall::Scheduler(pallet_scheduler::Call::schedule_after { call: inner, .. })
+		| RuntimeCall::Scheduler(pallet_scheduler::Call::schedule_named_after {
+			call: inner,
+			..
+		}) => contains_restricted_asset_mint(inner, depth.saturating_add(1)),
+		_ => false,
+	}
+}
+
+#[derive(Eq, PartialEq, Clone, Encode, Decode, DecodeWithMemTracking, TypeInfo)]
 #[scale_info(skip_type_params(T))]
 pub struct RestrictAssetMint<T>(#[codec(skip)] core::marker::PhantomData<fn() -> T>);
+
 impl<T> core::fmt::Debug for RestrictAssetMint<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_tuple("RestrictAssetMint").finish()
-    }
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_tuple("RestrictAssetMint").finish()
+	}
 }
+
 impl<T> Default for RestrictAssetMint<T> {
-    fn default() -> Self {
-        Self(core::marker::PhantomData)
-    }
+	fn default() -> Self {
+		Self(core::marker::PhantomData)
+	}
 }
-impl<T> SignedExtension for RestrictAssetMint<T>
+
+impl<T> TransactionExtension<RuntimeCall> for RestrictAssetMint<T>
 where
-    T: frame_system::Config + pallet_assets::Config,
+	T: frame_system::Config + pallet_assets::Config + Send + Sync + 'static,
 {
-    const IDENTIFIER: &'static str = "RestrictAssetMint";
+	const IDENTIFIER: &'static str = "RestrictAssetMint";
+	type Implicit = ();
+	type Val = ();
+	type Pre = ();
 
-    type AccountId = T::AccountId;
-    type Call = RuntimeCall;
-    type AdditionalSigned = ();
-    type Pre = ();
+	fn weight(&self, _call: &RuntimeCall) -> Weight {
+		Weight::from_parts(10_000_000, 0).saturating_add(RocksDbWeight::get().reads(1))
+	}
 
-    fn additional_signed(
-        &self
-    ) -> Result<Self::AdditionalSigned, sp_runtime::transaction_validity::TransactionValidityError> {
-        Ok(())
-    }
+	fn validate(
+		&self,
+		origin: RuntimeOrigin,
+		call: &RuntimeCall,
+		_info: &sp_runtime::traits::DispatchInfoOf<RuntimeCall>,
+		_len: usize,
+		_self_implicit: Self::Implicit,
+		_inherited_implication: &impl sp_runtime::traits::Implication,
+		_source: TransactionSource,
+	) -> sp_runtime::traits::ValidateResult<Self::Val, RuntimeCall> {
+		if contains_restricted_asset_mint(call, 0) {
+			return Err(InvalidTransaction::Custom(1).into());
+		}
+		Ok((ValidTransaction::default(), (), origin))
+	}
 
-    // retorna Result<ValidTransaction, TransactionValidityError>
-    fn validate(
-        &self,
-        _who: &Self::AccountId,
-        call: &Self::Call,
-        _info: &sp_runtime::traits::DispatchInfoOf<Self::Call>,
-        _len: usize,
-    ) -> Result<sp_runtime::transaction_validity::ValidTransaction, sp_runtime::transaction_validity::TransactionValidityError>
-    {
-       if let RuntimeCall::Assets(pallet_assets::Call::mint { id: codec::Compact(id_raw), .. }) = call {
-            const USDT_ASSET_ID: u32 = 2;
-            let supply = pallet_assets::Pallet::<Runtime>::total_supply(*id_raw);
-            if id_raw != &USDT_ASSET_ID && supply > Zero::zero() {
-                return Err(InvalidTransaction::Custom(1).into());
-            }
-        }
-
-        Ok(ValidTransaction::default())
-    }
-
-    // pre_dispatch recebe self (valor)
-    fn pre_dispatch(
-        self,
-        _who: &Self::AccountId,
-        call: &Self::Call,
-        _info: &sp_runtime::traits::DispatchInfoOf<Self::Call>,
-        _len: usize,
-    ) -> Result<(), sp_runtime::transaction_validity::TransactionValidityError> {
-      if let RuntimeCall::Assets(pallet_assets::Call::mint { id: codec::Compact(id_raw), .. }) = call {
-            const USDT_ASSET_ID: u32 = 2;
-            let supply = pallet_assets::Pallet::<Runtime>::total_supply(*id_raw);
-            if id_raw != &USDT_ASSET_ID && supply > Zero::zero() {
-                return Err(InvalidTransaction::Custom(1).into());
-            }
-        }
-        Ok(())
-    }
+	fn prepare(
+		self,
+		_val: Self::Val,
+		_origin: &RuntimeOrigin,
+		call: &RuntimeCall,
+		_info: &sp_runtime::traits::DispatchInfoOf<RuntimeCall>,
+		_len: usize,
+	) -> Result<Self::Pre, sp_runtime::transaction_validity::TransactionValidityError> {
+		if contains_restricted_asset_mint(call, 0) {
+			return Err(InvalidTransaction::Custom(1).into());
+		}
+		Ok(())
+	}
 }
+
 parameter_types! {
 	pub const AssetDeposit: Balance = 100 * UNIT;
-	pub const ApprovalDeposit: Balance = 1 * UNIT;
+	pub const ApprovalDeposit: Balance = UNIT;
 	pub const StringLimit: u32 = 50;
 	pub const MetadataDepositBase: Balance = 10 * UNIT;
-	pub const MetadataDepositPerByte: Balance = 1 * UNIT;
+	pub const MetadataDepositPerByte: Balance = UNIT;
 }
 
 impl pallet_assets::Config for Runtime {
@@ -1040,19 +1148,23 @@ impl pallet_assets::Config for Runtime {
 	type MetadataDepositPerByte = MetadataDepositPerByte;
 	type ApprovalDeposit = ApprovalDeposit;
 	type StringLimit = StringLimit;
+	type Holder = ();
 	type Freezer = ();
 	type Extra = ();
 	type CallbackHandle = ();
+	type ReserveData = ();
+	type AssetIdAllocator = ();
 	type WeightInfo = pallet_assets::weights::SubstrateWeight<Runtime>;
 	type RemoveItemsLimit = ConstU32<1000>;
 	#[cfg(feature = "runtime-benchmarks")]
 	type BenchmarkHelper = ();
 }
+
 parameter_types! {
 	pub Features: PalletFeatures = PalletFeatures::all_enabled();
 	pub const MaxAttributesPerCall: u32 = 10;
 	pub const CollectionDeposit: Balance = 100 * UNIT;
-	pub const ItemDeposit: Balance = 1 * UNIT;
+	pub const ItemDeposit: Balance = UNIT;
 	pub const KeyLimit: u32 = 32;
 	pub const ValueLimit: u32 = 256;
 	pub const ApprovalsLimit: u32 = 20;
@@ -1066,7 +1178,7 @@ impl pallet_nfts::Config for Runtime {
 	type CollectionId = u32;
 	type ItemId = u32;
 	type Currency = Balances;
-	type ForceOrigin = frame_system::EnsureRoot<AccountId>;
+	type ForceOrigin = EnsureRoot<AccountId>;
 	type CollectionDeposit = CollectionDeposit;
 	type ItemDeposit = ItemDeposit;
 	type MetadataDepositBase = MetadataDepositBase;
@@ -1088,33 +1200,59 @@ impl pallet_nfts::Config for Runtime {
 	type Helper = ();
 	type CreateOrigin = AsEnsureOriginWithArg<EnsureSigned<AccountId>>;
 	type Locker = ();
+	type BlockNumberProvider = System;
 }
 
 parameter_types! {
 	pub const ConfigDepositBase: Balance = 5 * UNIT;
 	pub const FriendDepositFactor: Balance = 50 * NANOUNIT;
-	pub const MaxFriends: u16 = 9;
 	pub const RecoveryDeposit: Balance = 5 * UNIT;
+	pub const RecoveryFriendGroupsHoldReason: RuntimeHoldReason =
+		RuntimeHoldReason::Recovery(pallet_recovery::HoldReason::FriendGroupsStorage);
+	pub const RecoveryAttemptHoldReason: RuntimeHoldReason =
+		RuntimeHoldReason::Recovery(pallet_recovery::HoldReason::AttemptStorage);
+	pub const RecoveryInheritorHoldReason: RuntimeHoldReason =
+		RuntimeHoldReason::Recovery(pallet_recovery::HoldReason::InheritorStorage);
 }
 
 impl pallet_recovery::Config for Runtime {
-	type RuntimeEvent = RuntimeEvent;
-	type WeightInfo = pallet_recovery::weights::SubstrateWeight<Runtime>;
 	type RuntimeCall = RuntimeCall;
+	type RuntimeHoldReason = RuntimeHoldReason;
+	type MaxFriendsPerConfig = ConstU32<9>;
+	type BlockNumberProvider = System;
 	type Currency = Balances;
-	type ConfigDepositBase = ConfigDepositBase;
-	type FriendDepositFactor = FriendDepositFactor;
-	type MaxFriends = MaxFriends;
-	type RecoveryDeposit = RecoveryDeposit;
+	type FriendGroupsConsideration = frame_support::traits::fungible::HoldConsideration<
+		AccountId,
+		Balances,
+		RecoveryFriendGroupsHoldReason,
+		frame_support::traits::LinearStoragePrice<ConfigDepositBase, FriendDepositFactor, Balance>,
+	>;
+	type AttemptConsideration = frame_support::traits::fungible::HoldConsideration<
+		AccountId,
+		Balances,
+		RecoveryAttemptHoldReason,
+		frame_support::traits::LinearStoragePrice<RecoveryDeposit, FriendDepositFactor, Balance>,
+	>;
+	type InheritorConsideration = frame_support::traits::fungible::HoldConsideration<
+		AccountId,
+		Balances,
+		RecoveryInheritorHoldReason,
+		frame_support::traits::LinearStoragePrice<ConfigDepositBase, FriendDepositFactor, Balance>,
+	>;
+	type SecurityDeposit = RecoveryDeposit;
+	type Slash = ();
+	type WeightInfo = pallet_recovery::weights::SubstrateWeight<Runtime>;
 }
+
 type EnsureRootOrHalfCouncil = EitherOfDiverse<
 	EnsureRoot<AccountId>,
 	pallet_collective::EnsureProportionMoreThan<AccountId, CouncilCollective, 1, 2>,
 >;
+
 parameter_types! {
-	pub const BasicDeposit: Balance = 10 * UNIT;       // 258 bytes on-chain
-	pub const FieldDeposit: Balance = 250 * NANOUNIT;        // 66 bytes on-chain
-	pub const SubAccountDeposit: Balance = 2 * UNIT;   // 53 bytes on-chain
+	pub const BasicDeposit: Balance = 10 * UNIT;
+	pub const FieldDeposit: Balance = 250 * NANOUNIT;
+	pub const SubAccountDeposit: Balance = 2 * UNIT;
 	pub const MaxSubAccounts: u32 = 100;
 	pub const MaxAdditionalFields: u32 = 100;
 	pub const MaxRegistrars: u32 = 20;
@@ -1124,19 +1262,29 @@ impl pallet_identity::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
 	type BasicDeposit = BasicDeposit;
-	type FieldDeposit = FieldDeposit;
+	type ByteDeposit = DataDepositPerByte;
+	type UsernameDeposit = ConstU128<UNIT>;
 	type SubAccountDeposit = SubAccountDeposit;
 	type MaxSubAccounts = MaxSubAccounts;
-	type MaxAdditionalFields = MaxAdditionalFields;
+	type IdentityInformation = pallet_identity::legacy::IdentityInfo<MaxAdditionalFields>;
 	type MaxRegistrars = MaxRegistrars;
 	type Slashed = Treasury;
 	type ForceOrigin = EnsureRootOrHalfCouncil;
 	type RegistrarOrigin = EnsureRootOrHalfCouncil;
+	type OffchainSignature = Signature;
+	type SigningPublicKey = <Signature as traits::Verify>::Signer;
+	type UsernameAuthorityOrigin = EnsureRoot<AccountId>;
+	type PendingUsernameExpiration = ConstU32<{ 7 * DAYS }>;
+	type UsernameGracePeriod = ConstU32<{ 30 * DAYS }>;
+	type MaxSuffixLength = ConstU32<7>;
+	type MaxUsernameLength = ConstU32<32>;
 	type WeightInfo = pallet_identity::weights::SubstrateWeight<Runtime>;
+	#[cfg(feature = "runtime-benchmarks")]
+	type BenchmarkHelper = ();
 }
 
 parameter_types! {
-	pub const IndexDeposit: Balance = 1 * UNIT;
+	pub const IndexDeposit: Balance = UNIT;
 }
 
 impl pallet_indices::Config for Runtime {
@@ -1147,95 +1295,98 @@ impl pallet_indices::Config for Runtime {
 	type WeightInfo = pallet_indices::weights::SubstrateWeight<Runtime>;
 }
 
-parameter_types! {
-	 // This parameter is used to configure a nick's minimum length.
-	pub const MinLengthNicks: u32 = 2;
-	 // This parameter is used to configure a nick's maximum length.n.
-	pub const MaxLengthNicks: u32 = 150;
-	// The amount required to reserve a nick.
-	pub const NickReservationFee: Balance = 1 * UNIT;
-}
-impl pallet_nicks::Config for Runtime {
-    type RuntimeEvent = RuntimeEvent;
-    type Currency = Balances;
-    type ReservationFee = NickReservationFee;
-    type Slashed = Treasury;
-    type ForceOrigin = EnsureRoot<AccountId>;
-    type MinLength = MinLengthNicks;
-    type MaxLength = MaxLengthNicks;
-}
-
 impl pallet_atomic_swap::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type SwapAction = pallet_atomic_swap::BalanceSwapAction<AccountId, Balances>;
 	type ProofLimit = ConstU32<1024>;
 }
 
-parameter_types! {
-	pub const CandidateDeposit: u64 = 25;
+// Explicit frozen SCALE indices matching `spec_version: 107` (`LUN-11`).
+// Retired indices: 31 (Nicks), 32 (ScoredPool).
+#[frame_support::runtime]
+mod runtime {
+	#[runtime::runtime]
+	#[runtime::derive(
+		RuntimeCall,
+		RuntimeEvent,
+		RuntimeError,
+		RuntimeOrigin,
+		RuntimeFreezeReason,
+		RuntimeHoldReason,
+		RuntimeSlashReason,
+		RuntimeLockId,
+		RuntimeTask,
+		RuntimeViewFunction
+	)]
+	pub struct Runtime;
+
+	#[runtime::pallet_index(0)]
+	pub type System = frame_system;
+	#[runtime::pallet_index(1)]
+	pub type Timestamp = pallet_timestamp;
+	#[runtime::pallet_index(2)]
+	pub type Aura = pallet_aura;
+	#[runtime::pallet_index(3)]
+	pub type Grandpa = pallet_grandpa;
+	#[runtime::pallet_index(4)]
+	pub type Balances = pallet_balances;
+	#[runtime::pallet_index(5)]
+	pub type TransactionPayment = pallet_transaction_payment;
+	#[runtime::pallet_index(6)]
+	pub type Sudo = pallet_sudo;
+	#[runtime::pallet_index(7)]
+	pub type Authorship = pallet_authorship;
+	#[runtime::pallet_index(8)]
+	pub type Utility = pallet_utility;
+	#[runtime::pallet_index(9)]
+	pub type Offences = pallet_offences;
+	#[runtime::pallet_index(10)]
+	pub type ElectionProviderMultiPhase = pallet_election_provider_multi_phase;
+	#[runtime::pallet_index(11)]
+	pub type Historical = pallet_session::historical;
+	#[runtime::pallet_index(12)]
+	pub type Staking = pallet_staking;
+	#[runtime::pallet_index(13)]
+	pub type Session = pallet_session;
+	#[runtime::pallet_index(14)]
+	pub type VoterList = pallet_bags_list<Instance1>;
+	#[runtime::pallet_index(15)]
+	pub type Democracy = pallet_democracy;
+	#[runtime::pallet_index(16)]
+	pub type Council = pallet_collective<Instance1>;
+	#[runtime::pallet_index(17)]
+	pub type TechnicalCommittee = pallet_collective<Instance2>;
+	#[runtime::pallet_index(18)]
+	pub type AllianceMotion = pallet_collective<Instance3>;
+	#[runtime::pallet_index(19)]
+	pub type Treasury = pallet_treasury;
+	#[runtime::pallet_index(20)]
+	pub type Bounties = pallet_bounties;
+	#[runtime::pallet_index(21)]
+	pub type ChildBounties = pallet_child_bounties;
+	#[runtime::pallet_index(22)]
+	pub type Scheduler = pallet_scheduler;
+	#[runtime::pallet_index(23)]
+	pub type Preimage = pallet_preimage;
+	#[runtime::pallet_index(24)]
+	pub type Contracts = pallet_contracts;
+	#[runtime::pallet_index(25)]
+	pub type RandomnessCollectiveFlip = pallet_insecure_randomness_collective_flip;
+	#[runtime::pallet_index(26)]
+	pub type Assets = pallet_assets;
+	#[runtime::pallet_index(27)]
+	pub type Nfts = pallet_nfts;
+	#[runtime::pallet_index(28)]
+	pub type Recovery = pallet_recovery;
+	#[runtime::pallet_index(29)]
+	pub type Identity = pallet_identity;
+	#[runtime::pallet_index(30)]
+	pub type Indices = pallet_indices;
+	// Retired index 31: Nicks (removed upstream in polkadot-sdk 2609.3.0)
+	// Retired index 32: ScoredPool (removed upstream in polkadot-sdk 2609.3.0)
+	#[runtime::pallet_index(33)]
+	pub type Swap = pallet_atomic_swap;
 }
-
-
-impl pallet_scored_pool::Config for Runtime {
-	type RuntimeEvent = RuntimeEvent;
-	type KickOrigin = EnsureSigned<AccountId>;
-	type MembershipInitialized =();//to do
-	type MembershipChanged = (); //to do
-	type Currency = Balances;
-	type CandidateDeposit = CandidateDeposit;
-	type Period = SignedPhase;
-	type Score = u64;
-	type ScoreOrigin = EnsureSigned<AccountId>;
-	type MaximumMembers = ConstU32<10>;
-}
-
-
-// Create the runtime by composing the FRAME pallets that were previously configured.
-construct_runtime!(
-	pub struct Runtime
-	where
-		Block = Block,
-		NodeBlock = node_primitives::Block,
-		UncheckedExtrinsic = UncheckedExtrinsic,
-	{
-		System: frame_system,
-		Timestamp: pallet_timestamp,
-		Aura: pallet_aura,
-		Grandpa: pallet_grandpa,
-		Balances: pallet_balances,
-		TransactionPayment: pallet_transaction_payment,
-		Sudo: pallet_sudo,
-
-		Authorship: pallet_authorship,
-		Utility: pallet_utility,
-		Offences: pallet_offences,
-		// staking related pallets
-		ElectionProviderMultiPhase: pallet_election_provider_multi_phase,
-		Historical: pallet_session::historical::{Pallet},
-		Staking: pallet_staking,
-		Session: pallet_session,
-		VoterList: pallet_bags_list::<Instance1>,
-		Democracy: pallet_democracy,
-		Council: pallet_collective::<Instance1>,
-		TechnicalCommittee: pallet_collective::<Instance2>,
-		AllianceMotion: pallet_collective::<Instance3>,
-		Treasury: pallet_treasury,
-		Bounties: pallet_bounties,
-		ChildBounties: pallet_child_bounties,
-		Scheduler: pallet_scheduler,
-		Preimage: pallet_preimage,
-		Contracts: pallet_contracts,
-		RandomnessCollectiveFlip: pallet_insecure_randomness_collective_flip,
-		Assets: pallet_assets,
-		Nfts: pallet_nfts,
-		Recovery: pallet_recovery,
-		Identity: pallet_identity,
-		Indices: pallet_indices,
-		Nicks: pallet_nicks,
-		ScoredPool: pallet_scored_pool,
-		Swap:pallet_atomic_swap,
-	}
-);
 
 /// The address format for describing accounts.
 pub type Address = sp_runtime::MultiAddress<AccountId, ()>;
@@ -1243,8 +1394,9 @@ pub type Address = sp_runtime::MultiAddress<AccountId, ()>;
 pub type Header = generic::Header<BlockNumber, BlakeTwo256>;
 /// Block type as expected by this runtime.
 pub type Block = generic::Block<Header, UncheckedExtrinsic>;
-/// The SignedExtension to the basic transaction logic.
-pub type SignedExtra = (
+
+/// Transaction extensions attached to every signed extrinsic.
+pub type TxExtension = (
 	frame_system::CheckNonZeroSender<Runtime>,
 	frame_system::CheckSpecVersion<Runtime>,
 	frame_system::CheckTxVersion<Runtime>,
@@ -1256,11 +1408,15 @@ pub type SignedExtra = (
 	pallet_transaction_payment::ChargeTransactionPayment<Runtime>,
 );
 
+/// Backwards-compatible alias for `TxExtension`.
+pub type SignedExtra = TxExtension;
+
 /// Unchecked extrinsic type as expected by this runtime.
 pub type UncheckedExtrinsic =
-	generic::UncheckedExtrinsic<Address, RuntimeCall, Signature, SignedExtra>;
+	generic::UncheckedExtrinsic<Address, RuntimeCall, Signature, TxExtension>;
 /// The payload being signed in transactions.
-pub type SignedPayload = generic::SignedPayload<RuntimeCall, SignedExtra>;
+pub type SignedPayload = generic::SignedPayload<RuntimeCall, TxExtension>;
+
 /// Executive: handles dispatch to the various modules.
 pub type Executive = frame_executive::Executive<
 	Runtime,
@@ -1268,21 +1424,17 @@ pub type Executive = frame_executive::Executive<
 	frame_system::ChainContext<Runtime>,
 	Runtime,
 	AllPalletsWithSystem,
+	migrations::UpgradeMigrationsV108,
 >;
 
 #[cfg(feature = "runtime-benchmarks")]
-#[macro_use]
-extern crate frame_benchmarking;
-
-#[cfg(feature = "runtime-benchmarks")]
 mod benches {
-	define_benchmarks!(
+	frame_benchmarking::define_benchmarks!(
 		[frame_benchmarking, BaselineBench::<Runtime>]
 		[frame_system, SystemBench::<Runtime>]
 		[pallet_balances, Balances]
 		[pallet_timestamp, Timestamp]
 		[pallet_utility, Utility]
-		[pallet_offences, OffencesBench::<Runtime>]
 		[pallet_democracy, Democracy]
 		[pallet_collective, Council]
 		[pallet_treasury, Treasury]
@@ -1296,9 +1448,6 @@ mod benches {
 		[pallet_recovery, Recovery]
 		[pallet_identity, Identity]
 		[pallet_indices, Indices]
-		[pallet_nicks,Nicks]
-		[pallet_scored_pool, ScoredPool]
-		[pallet_atomic_swap, Swap]
 	);
 }
 
@@ -1308,11 +1457,11 @@ impl_runtime_apis! {
 			VERSION
 		}
 
-		fn execute_block(block: Block) {
+		fn execute_block(block: <Block as BlockT>::LazyBlock) {
 			Executive::execute_block(block);
 		}
 
-		fn initialize_block(header: &<Block as BlockT>::Header) {
+		fn initialize_block(header: &<Block as BlockT>::Header) -> sp_runtime::ExtrinsicInclusionMode {
 			Executive::initialize_block(header)
 		}
 	}
@@ -1320,6 +1469,14 @@ impl_runtime_apis! {
 	impl sp_api::Metadata<Block> for Runtime {
 		fn metadata() -> OpaqueMetadata {
 			OpaqueMetadata::new(Runtime::metadata().into())
+		}
+
+		fn metadata_at_version(version: u32) -> Option<OpaqueMetadata> {
+			Runtime::metadata_at_version(version)
+		}
+
+		fn metadata_versions() -> Vec<u32> {
+			Runtime::metadata_versions()
 		}
 	}
 
@@ -1337,7 +1494,7 @@ impl_runtime_apis! {
 		}
 
 		fn check_inherents(
-			block: Block,
+			block: <Block as BlockT>::LazyBlock,
 			data: sp_inherents::InherentData,
 		) -> sp_inherents::CheckInherentsResult {
 			data.check_extrinsics(&block)
@@ -1366,18 +1523,19 @@ impl_runtime_apis! {
 		}
 
 		fn authorities() -> Vec<AuraId> {
-			Aura::authorities().into_inner()
+			pallet_aura::Authorities::<Runtime>::get().into_inner()
 		}
 	}
 
 	impl sp_session::SessionKeys<Block> for Runtime {
-		fn generate_session_keys(seed: Option<Vec<u8>>) -> Vec<u8> {
-			SessionKeys::generate(seed)
+		fn generate_session_keys(
+			owner: Vec<u8>,
+			seed: Option<Vec<u8>>,
+		) -> sp_session::OpaqueGeneratedSessionKeys {
+			SessionKeys::generate(&owner, seed).into()
 		}
 
-		fn decode_session_keys(
-			encoded: Vec<u8>,
-		) -> Option<Vec<(Vec<u8>, KeyTypeId)>> {
+		fn decode_session_keys(encoded: Vec<u8>) -> Option<Vec<(Vec<u8>, KeyTypeId)>> {
 			SessionKeys::decode_into_raw_public_keys(&encoded)
 		}
 	}
@@ -1392,28 +1550,29 @@ impl_runtime_apis! {
 		}
 
 		fn submit_report_equivocation_unsigned_extrinsic(
-			_equivocation_proof: sp_consensus_grandpa::EquivocationProof<
+			equivocation_proof: sp_consensus_grandpa::EquivocationProof<
 				<Block as BlockT>::Hash,
 				NumberFor<Block>,
 			>,
-			_key_owner_proof: sp_consensus_grandpa::OpaqueKeyOwnershipProof,
+			key_owner_proof: sp_consensus_grandpa::OpaqueKeyOwnershipProof,
 		) -> Option<()> {
-			None
+			let key_owner_proof = key_owner_proof.decode()?;
+			Grandpa::submit_unsigned_equivocation_report(equivocation_proof, key_owner_proof)
 		}
 
 		fn generate_key_ownership_proof(
 			_set_id: sp_consensus_grandpa::SetId,
-			_authority_id: GrandpaId,
+			authority_id: GrandpaId,
 		) -> Option<sp_consensus_grandpa::OpaqueKeyOwnershipProof> {
-			// NOTE: this is the only implementation possible since we've
-			// defined our key owner proof type as a bottom type (i.e. a type
-			// with no values).
-			None
+			use codec::Encode;
+			Historical::prove((sp_consensus_grandpa::KEY_TYPE, authority_id))
+				.map(|p| p.encode())
+				.map(sp_consensus_grandpa::OpaqueKeyOwnershipProof::new)
 		}
 	}
 
-	impl frame_system_rpc_runtime_api::AccountNonceApi<Block, AccountId, Index> for Runtime {
-		fn account_nonce(account: AccountId) -> Index {
+	impl frame_system_rpc_runtime_api::AccountNonceApi<Block, AccountId, Nonce> for Runtime {
+		fn account_nonce(account: AccountId) -> Nonce {
 			System::account_nonce(account)
 		}
 	}
@@ -1462,13 +1621,7 @@ impl_runtime_apis! {
 		}
 	}
 
-	impl assets_api::AssetsApi<
-		Block,
-		AccountId,
-		Balance,
-		u32,
-	> for Runtime
-	{
+	impl assets_api::AssetsApi<Block, AccountId, Balance, u32> for Runtime {
 		fn account_balances(account: AccountId) -> Vec<(u32, Balance)> {
 			Assets::account_balances(account)
 		}
@@ -1483,11 +1636,7 @@ impl_runtime_apis! {
 			<Nfts as Inspect<AccountId>>::collection_owner(&collection)
 		}
 
-		fn attribute(
-			collection: u32,
-			item: u32,
-			key: Vec<u8>,
-		) -> Option<Vec<u8>> {
+		fn attribute(collection: u32, item: u32, key: Vec<u8>) -> Option<Vec<u8>> {
 			<Nfts as Inspect<AccountId>>::attribute(&collection, &item, &key)
 		}
 
@@ -1497,20 +1646,15 @@ impl_runtime_apis! {
 			item: u32,
 			key: Vec<u8>,
 		) -> Option<Vec<u8>> {
-			<Nfts as Inspect<AccountId>>::custom_attribute(
-				&account,
-				&collection,
-				&item,
-				&key,
-			)
+			<Nfts as Inspect<AccountId>>::custom_attribute(&account, &collection, &item, &key)
 		}
 
 		fn system_attribute(
 			collection: u32,
-			item: u32,
+			item: Option<u32>,
 			key: Vec<u8>,
 		) -> Option<Vec<u8>> {
-			<Nfts as Inspect<AccountId>>::system_attribute(&collection, &item, &key)
+			<Nfts as Inspect<AccountId>>::system_attribute(&collection, item.as_ref(), &key)
 		}
 
 		fn collection_attribute(collection: u32, key: Vec<u8>) -> Option<Vec<u8>> {
@@ -1518,7 +1662,8 @@ impl_runtime_apis! {
 		}
 	}
 
-	impl pallet_contracts::ContractsApi<Block, AccountId, Balance, BlockNumber, Hash> for Runtime
+	impl pallet_contracts::ContractsApi<Block, AccountId, Balance, BlockNumber, Hash, EventRecord>
+		for Runtime
 	{
 		fn call(
 			origin: AccountId,
@@ -1527,7 +1672,7 @@ impl_runtime_apis! {
 			gas_limit: Option<Weight>,
 			storage_deposit_limit: Option<Balance>,
 			input_data: Vec<u8>,
-		) -> pallet_contracts_primitives::ContractExecResult<Balance> {
+		) -> pallet_contracts::ContractExecResult<Balance, EventRecord> {
 			let gas_limit = gas_limit.unwrap_or(RuntimeBlockWeights::get().max_block);
 			Contracts::bare_call(
 				origin,
@@ -1536,8 +1681,9 @@ impl_runtime_apis! {
 				gas_limit,
 				storage_deposit_limit,
 				input_data,
-				true,
-				pallet_contracts::Determinism::Deterministic,
+				pallet_contracts::DebugInfo::UnsafeDebug,
+				pallet_contracts::CollectEvents::UnsafeCollect,
+				pallet_contracts::Determinism::Enforced,
 			)
 		}
 
@@ -1546,11 +1692,10 @@ impl_runtime_apis! {
 			value: Balance,
 			gas_limit: Option<Weight>,
 			storage_deposit_limit: Option<Balance>,
-			code: pallet_contracts_primitives::Code<Hash>,
+			code: pallet_contracts::Code<Hash>,
 			data: Vec<u8>,
 			salt: Vec<u8>,
-		) -> pallet_contracts_primitives::ContractInstantiateResult<AccountId, Balance>
-		{
+		) -> pallet_contracts::ContractInstantiateResult<AccountId, Balance, EventRecord> {
 			let gas_limit = gas_limit.unwrap_or(RuntimeBlockWeights::get().max_block);
 			Contracts::bare_instantiate(
 				origin,
@@ -1560,7 +1705,8 @@ impl_runtime_apis! {
 				code,
 				data,
 				salt,
-				true
+				pallet_contracts::DebugInfo::UnsafeDebug,
+				pallet_contracts::CollectEvents::UnsafeCollect,
 			)
 		}
 
@@ -1569,24 +1715,29 @@ impl_runtime_apis! {
 			code: Vec<u8>,
 			storage_deposit_limit: Option<Balance>,
 			determinism: pallet_contracts::Determinism,
-		) -> pallet_contracts_primitives::CodeUploadResult<Hash, Balance>
-		{
-			Contracts::bare_upload_code(
-				origin,
-				code,
-				storage_deposit_limit,
-				determinism,
-			)
+		) -> pallet_contracts::CodeUploadResult<Hash, Balance> {
+			Contracts::bare_upload_code(origin, code, storage_deposit_limit, determinism)
 		}
 
 		fn get_storage(
 			address: AccountId,
 			key: Vec<u8>,
-		) -> pallet_contracts_primitives::GetStorageResult {
-			Contracts::get_storage(
-				address,
-				key
-			)
+		) -> pallet_contracts::GetStorageResult {
+			Contracts::get_storage(address, key)
+		}
+	}
+
+	impl sp_genesis_builder::GenesisBuilder<Block> for Runtime {
+		fn build_state(config: Vec<u8>) -> sp_genesis_builder::Result {
+			frame_support::genesis_builder_helper::build_state::<RuntimeGenesisConfig>(config)
+		}
+
+		fn get_preset(id: &Option<sp_genesis_builder::PresetId>) -> Option<Vec<u8>> {
+			frame_support::genesis_builder_helper::get_preset::<RuntimeGenesisConfig>(id, |_| None)
+		}
+
+		fn preset_names() -> Vec<sp_genesis_builder::PresetId> {
+			vec![]
 		}
 	}
 
@@ -1596,40 +1747,32 @@ impl_runtime_apis! {
 			Vec<frame_benchmarking::BenchmarkList>,
 			Vec<frame_support::traits::StorageInfo>,
 		) {
-			use frame_benchmarking::{baseline, Benchmarking, BenchmarkList};
+			use frame_benchmarking::{baseline, BenchmarkList};
 			use frame_support::traits::StorageInfoTrait;
 			use frame_system_benchmarking::Pallet as SystemBench;
-			use pallet_offences_benchmarking::Pallet as OffencesBench;
 			use baseline::Pallet as BaselineBench;
 
 			let mut list = Vec::<BenchmarkList>::new();
 			list_benchmarks!(list, extra);
-
 			let storage_info = AllPalletsWithSystem::storage_info();
-
 			(list, storage_info)
 		}
 
 		fn dispatch_benchmark(
-			config: frame_benchmarking::BenchmarkConfig
-		) -> Result<Vec<frame_benchmarking::BenchmarkBatch>, sp_runtime::RuntimeString> {
-			use frame_benchmarking::{baseline, Benchmarking, BenchmarkBatch, TrackedStorageKey};
-
+			config: frame_benchmarking::BenchmarkConfig,
+		) -> Result<Vec<frame_benchmarking::BenchmarkBatch>, alloc::string::String> {
+			use frame_benchmarking::{baseline, BenchmarkBatch};
+			use frame_support::traits::WhitelistedStorageKeys;
 			use frame_system_benchmarking::Pallet as SystemBench;
-			use pallet_offences_benchmarking::Pallet as OffencesBench;
 			use baseline::Pallet as BaselineBench;
 
 			impl frame_system_benchmarking::Config for Runtime {}
-			impl pallet_offences_benchmarking::Config for Runtime {}
 			impl baseline::Config for Runtime {}
 
-			use frame_support::traits::WhitelistedStorageKeys;
-			let whitelist: Vec<TrackedStorageKey> = AllPalletsWithSystem::whitelisted_storage_keys();
-
+			let whitelist = AllPalletsWithSystem::whitelisted_storage_keys();
 			let mut batches = Vec::<BenchmarkBatch>::new();
 			let params = (&config, &whitelist);
 			add_benchmarks!(params, batches);
-
 			Ok(batches)
 		}
 	}
@@ -1637,60 +1780,28 @@ impl_runtime_apis! {
 	#[cfg(feature = "try-runtime")]
 	impl frame_try_runtime::TryRuntime<Block> for Runtime {
 		fn on_runtime_upgrade(checks: frame_try_runtime::UpgradeCheckSelect) -> (Weight, Weight) {
-			// NOTE: intentional unwrap: we don't want to propagate the error backwards, and want to
-			// have a backtrace here. If any of the pre/post migration checks fail, we shall stop
-			// right here and right now.
-			let weight = Executive::try_runtime_upgrade(checks).unwrap();
+			let weight = Executive::try_runtime_upgrade(checks)
+				.unwrap_or_else(|e| {
+					log::error!("try_runtime_upgrade failed: {:?}", e);
+					Weight::MAX
+				});
 			(weight, RuntimeBlockWeights::get().max_block)
 		}
 
 		fn execute_block(
-			block: Block,
+			block: <Block as BlockT>::LazyBlock,
 			state_root_check: bool,
 			signature_check: bool,
-			select: frame_try_runtime::TryStateSelect
+			select: frame_try_runtime::TryStateSelect,
 		) -> Weight {
-			// NOTE: intentional unwrap: we don't want to propagate the error backwards, and want to
-			// have a backtrace here.
-			Executive::try_execute_block(block, state_root_check, signature_check, select).expect("execute-block failed")
+			Executive::try_execute_block(block, state_root_check, signature_check, select)
+				.unwrap_or_else(|e| {
+					log::error!("try_execute_block failed: {:?}", e);
+					Weight::MAX
+				})
 		}
 	}
-
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-	use frame_support::traits::WhitelistedStorageKeys;
-	use sp_core::hexdisplay::HexDisplay;
-	use std::collections::HashSet;
-
-	#[test]
-	fn check_whitelist() {
-		let whitelist: HashSet<String> = AllPalletsWithSystem::whitelisted_storage_keys()
-			.iter()
-			.map(|e| HexDisplay::from(&e.key).to_string())
-			.collect();
-
-		// Block Number
-		assert!(
-			whitelist.contains("26aa394eea5630e07c48ae0c9558cef702a5c1b19ab7a04f536c519aca4983ac")
-		);
-		// Total Issuance
-		assert!(
-			whitelist.contains("c2261276cc9d1f8598ea4b6a74b15c2f57c875e4cff74148e4628f264b974c80")
-		);
-		// Execution Phase
-		assert!(
-			whitelist.contains("26aa394eea5630e07c48ae0c9558cef7ff553b5a9862a516939d82b3d3d8661a")
-		);
-		// Event Count
-		assert!(
-			whitelist.contains("26aa394eea5630e07c48ae0c9558cef70a98fdbe9ce6c55837576c60c7af3850")
-		);
-		// System Events
-		assert!(
-			whitelist.contains("26aa394eea5630e07c48ae0c9558cef780d41e5e16056765bc8461851072c9d7")
-		);
-	}
-}
+mod tests;

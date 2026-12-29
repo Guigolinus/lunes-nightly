@@ -1,0 +1,118 @@
+# ==============================================================================
+# Politica de Auditoria Cargo-Deny — lunes-nightly (Solochain NPoS)
+# Compativel com cargo-deny >= 0.16 (Schema v2)
+# ==============================================================================
+
+[graph]
+# Audita exatamente os alvos compilados pelo runtime WASM, servidores Linux e ambiente dev
+targets = [
+    { triple = "wasm32-unknown-unknown" },
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "x86_64-pc-windows-msvc" },
+]
+all-features = false
+no-default-features = false
+
+# ------------------------------------------------------------------------------
+# 1. AUDITORIA DE CVEs, CORRUPCAO DE MEMORIA E CRATES ABANDONADOS (RustSec)
+# ------------------------------------------------------------------------------
+[advisories]
+version = 2
+db-urls = ["https://github.com/rustsec/advisory-db"]
+
+# No schema v2, TODA vulnerabilidade (CVE/RUSTSEC) e bloqueada automaticamente.
+# Bloqueia falhas de memory-safety (ex.: sp-sized-chunks RUSTSEC-2026-0254).
+unsound = "all"
+
+# Bloqueia crates arquivados/abandonados (ex.: sp-sized-chunks RUSTSEC-2026-0270).
+unmaintained = "all"
+
+# Impede uso de releases retiradas (yanked) do crates.io
+yanked = "deny"
+
+# Lista de excecoes vazia por padrao. Qualquer excecao comprovadamente
+# inalcancavel exige registro formal com motivo tecnico.
+ignore = []
+
+# ------------------------------------------------------------------------------
+# 2. CONFORMIDADE DE LICENCAS PARA SOLOCHAIN SOBERANA
+# ------------------------------------------------------------------------------
+[licenses]
+version = 2
+confidence-threshold = 0.85
+
+# Qualquer licenca FORA desta lista e bloqueada automaticamente:
+# -> GPL-3.0-only (bloqueada)
+# -> GPL-3.0-or-later pura sem Classpath-exception-2.0 (bloqueada)
+# -> AGPL-3.0-only / AGPL-3.0-or-later (bloqueadas)
+allow = [
+    # Nucleo Substrate / Polkadot SDK (Runtime, Pallets e Primitivas)
+    "Apache-2.0",
+    # Executor WebAssembly (wasmtime e Cranelift)
+    "Apache-2.0 WITH LLVM-exception",
+    # Cliente/No Nativo Substrate (sc-service, sc-network, sc-executor, etc.)
+    "GPL-3.0-or-later WITH Classpath-exception-2.0",
+    # Templates Solochain e dependencias permissivas padrao do ecossistema Rust
+    "MIT",
+    "MIT-0",
+    "0BSD",
+    "Unlicense",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "OpenSSL",
+    "Zlib",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+]
+
+[licenses.private]
+# Permite crates internos do proprio workspace lunes-nightly que tenham publish = false
+ignore = true
+
+# ------------------------------------------------------------------------------
+# 3. BLOQUEIO NOMINAL DE CRATES DESNECESSARIOS OU VULNERAVEIS
+# ------------------------------------------------------------------------------
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+deny = [
+    # Crate abandonado com Double-Free / Use-After-Free (RUSTSEC-2026-0254)
+    { name = "sp-sized-chunks", wrappers = [] },
+
+    # Crates de cliente Relay Chain e Parachain/Cumulus (frequentemente GPL-3.0-only)
+    # desnecessarios em uma Solochain soberana.
+    { name = "polkadot-cli" },
+    { name = "polkadot-service" },
+    { name = "polkadot-node-core-pvf" },
+    { name = "polkadot-node-core-pvf-execute-worker" },
+    { name = "polkadot-node-core-pvf-prepare-worker" },
+    { name = "polkadot-node-subsystem" },
+    { name = "cumulus-client-service" },
+    { name = "cumulus-client-collator" },
+    { name = "cumulus-client-network" },
+]
+
+# ------------------------------------------------------------------------------
+# 4. INTEGRIDADE DE FONTES E TRAVAMENTO DE COMMITS GIT
+# ------------------------------------------------------------------------------
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "tag"
+
+allow-registry = [
+    "https://github.com/rust-lang/crates.io-index",
+]
+
+allow-git = [
+    "https://github.com/lunes-platform/lunes-nightly",
+    "https://github.com/paritytech/polkadot-sdk",
+    # Mantido temporariamente apenas para auditar a baseline v107 (4.0.0-dev).
+    "https://github.com/paritytech/substrate",
+]

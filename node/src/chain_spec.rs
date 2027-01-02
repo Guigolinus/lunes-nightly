@@ -1,7 +1,7 @@
 use lunes_runtime::{
 	constants::currency::{
 		INITIAL_COLLATOR_STAKING, MIN_NOMINATOR_BOND, MIN_VALIDATOR_BOND,
-		TOTAL_INITIAL_ISSUANCE_LUNES, TOTAL_INITIAL_ISSUANCE_LUNES_TEST,
+		TOTAL_INITIAL_ISSUANCE_LUNES, TOTAL_INITIAL_ISSUANCE_LUNES_TEST, UNIT,
 	},
 	AccountId, SessionKeys, Signature, StakerStatus, WASM_BINARY,
 };
@@ -17,6 +17,10 @@ use sp_runtime::{
 };
 
 const STAGING_TELEMETRY_URL: &str = "wss://telemetry.polkadot.io/submit/";
+
+/// Local/dev account endowment: `MIN_VALIDATOR_BOND` (`50_000 LUNES`) plus `100_000 LUNES`
+/// headroom so `pallet-staking` genesis bonding never fails the existential-deposit check.
+const LOCAL_ENDOWMENT: u128 = INITIAL_COLLATOR_STAKING.saturating_add(100_000 * UNIT);
 
 /// Specialized `ChainSpec`. This is a specialization of the general Substrate ChainSpec type.
 pub type ChainSpec = sc_service::GenericChainSpec;
@@ -114,9 +118,13 @@ fn mainnet_genesis_json(
 pub fn development_config() -> Result<ChainSpec, String> {
 	let wasm_binary = WASM_BINARY.ok_or_else(|| "Development wasm not available".to_string())?;
 	let balances = vec![
-		(get_account_id_from_seed::<sr25519::Public>("Bob"), INITIAL_COLLATOR_STAKING),
-		(get_account_id_from_seed::<sr25519::Public>("Alice//stash"), INITIAL_COLLATOR_STAKING),
-		(get_account_id_from_seed::<sr25519::Public>("Bob//stash"), INITIAL_COLLATOR_STAKING),
+		(get_account_id_from_seed::<sr25519::Public>("Bob"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Charlie"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Dave"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Eve"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Ferdie"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Alice//stash"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Bob//stash"), LOCAL_ENDOWMENT),
 	];
 
 	Ok(ChainSpec::builder(wasm_binary, None)
@@ -137,9 +145,13 @@ pub fn development_config() -> Result<ChainSpec, String> {
 pub fn local_testnet_config() -> Result<ChainSpec, String> {
 	let wasm_binary = WASM_BINARY.ok_or_else(|| "Development wasm not available".to_string())?;
 	let balances = vec![
-		(get_account_id_from_seed::<sr25519::Public>("Bob"), INITIAL_COLLATOR_STAKING),
-		(get_account_id_from_seed::<sr25519::Public>("Alice//stash"), INITIAL_COLLATOR_STAKING),
-		(get_account_id_from_seed::<sr25519::Public>("Bob//stash"), INITIAL_COLLATOR_STAKING),
+		(get_account_id_from_seed::<sr25519::Public>("Bob"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Charlie"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Dave"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Eve"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Ferdie"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Alice//stash"), LOCAL_ENDOWMENT),
+		(get_account_id_from_seed::<sr25519::Public>("Bob//stash"), LOCAL_ENDOWMENT),
 	];
 
 	Ok(ChainSpec::builder(wasm_binary, None)
@@ -148,7 +160,12 @@ pub fn local_testnet_config() -> Result<ChainSpec, String> {
 		.with_chain_type(ChainType::Local)
 		.with_properties(lunes_properties())
 		.with_genesis_config_patch(mainnet_genesis_json(
-			vec![authority_keys_from_seed("Alice"), authority_keys_from_seed("Bob")],
+			vec![
+				authority_keys_from_seed("Alice"),
+				authority_keys_from_seed("Bob"),
+				authority_keys_from_seed("Charlie"),
+				authority_keys_from_seed("Dave"),
+			],
 			get_account_id_from_seed::<sr25519::Public>("Alice"),
 			balances,
 			true,
@@ -253,3 +270,61 @@ pub fn staging_testnet_network_config() -> Result<ChainSpec, String> {
 		))
 		.build())
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn local_testnet_genesis_has_four_validators_with_bonding_headroom() {
+		let balances = vec![
+			(get_account_id_from_seed::<sr25519::Public>("Bob"), LOCAL_ENDOWMENT),
+			(get_account_id_from_seed::<sr25519::Public>("Charlie"), LOCAL_ENDOWMENT),
+			(get_account_id_from_seed::<sr25519::Public>("Dave"), LOCAL_ENDOWMENT),
+			(get_account_id_from_seed::<sr25519::Public>("Eve"), LOCAL_ENDOWMENT),
+			(get_account_id_from_seed::<sr25519::Public>("Ferdie"), LOCAL_ENDOWMENT),
+			(get_account_id_from_seed::<sr25519::Public>("Alice//stash"), LOCAL_ENDOWMENT),
+			(get_account_id_from_seed::<sr25519::Public>("Bob//stash"), LOCAL_ENDOWMENT),
+		];
+		let authorities = vec![
+			authority_keys_from_seed("Alice"),
+			authority_keys_from_seed("Bob"),
+			authority_keys_from_seed("Charlie"),
+			authority_keys_from_seed("Dave"),
+		];
+		let root_key = get_account_id_from_seed::<sr25519::Public>("Alice");
+
+		let patch = mainnet_genesis_json(authorities, root_key, balances, true);
+		let staking = &patch["staking"];
+		assert_eq!(staking["validatorCount"].as_u64(), Some(4));
+		assert_eq!(staking["minimumValidatorCount"].as_u64(), Some(4));
+
+		let stakers = staking["stakers"].as_array().expect("stakers array");
+		assert_eq!(stakers.len(), 4);
+		let session_keys = patch["session"]["keys"].as_array().expect("session keys array");
+		assert_eq!(session_keys.len(), 4);
+
+		let endowed: Vec<(AccountId, u128)> =
+			serde_json::from_value(patch["balances"]["balances"].clone())
+				.expect("valid endowed balances");
+		let total: u128 = endowed.iter().map(|(_, bal)| *bal).sum();
+		assert_eq!(total, TOTAL_INITIAL_ISSUANCE_LUNES_TEST);
+
+		let staker_ids: Vec<AccountId> = stakers
+			.iter()
+			.map(|entry| serde_json::from_value(entry[0].clone()).expect("valid staker account"))
+			.collect();
+		for staker in staker_ids {
+			let balance = endowed
+				.iter()
+				.find(|(account, _)| account == &staker)
+				.map(|(_, bal)| *bal)
+				.expect("staker must be endowed");
+			assert!(
+				balance > MIN_VALIDATOR_BOND,
+				"staker {staker:?} balance {balance} must exceed MIN_VALIDATOR_BOND {MIN_VALIDATOR_BOND}"
+			);
+		}
+	}
+}
+

@@ -18,7 +18,7 @@ exec "$BIN" \
   --name "$NODE_NAME" \
   --validator \
   --port 30333 \
-  --discover-local=false \
+  --no-mdns \
   --network-backend libp2p \
   --database rocksdb \
   --rpc-methods=Safe \

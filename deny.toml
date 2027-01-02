@@ -59,12 +59,12 @@ ignore = [
     { id = "RUSTSEC-2026-0404", reason = "zstd-safe 6.0.6 via zstd 0.12.4; DCtx::try_clone not used" },
     { id = "RUSTSEC-2026-0406", reason = "zstd-safe 6.0.6 via zstd 0.12.4; multithreaded frame state changes not used" },
 
-    # hickory-proto/resolver 0.24.4 only pulled by libp2p-mdns; mitigated by --discover-local=false on validators
-    { id = "RUSTSEC-2026-0119", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
-    { id = "RUSTSEC-2026-0487", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
-    { id = "RUSTSEC-2026-0489", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
-    { id = "RUSTSEC-2026-0490", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
-    { id = "RUSTSEC-2026-0491", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --discover-local=false" },
+    # hickory-proto/resolver 0.24.4 only pulled by libp2p-mdns; mitigated by --no-mdns on validators
+    { id = "RUSTSEC-2026-0119", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --no-mdns" },
+    { id = "RUSTSEC-2026-0487", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --no-mdns" },
+    { id = "RUSTSEC-2026-0489", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --no-mdns" },
+    { id = "RUSTSEC-2026-0490", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --no-mdns" },
+    { id = "RUSTSEC-2026-0491", reason = "hickory-proto 0.24.4 via libp2p-mdns; mitigated by --no-mdns" },
     { id = "RUSTSEC-2026-0505", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
     { id = "RUSTSEC-2026-0511", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },
     { id = "RUSTSEC-2026-0512", reason = "hickory-proto 0.24.4 via libp2p-mdns; DNSSEC validation not used" },

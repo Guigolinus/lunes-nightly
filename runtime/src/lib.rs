@@ -327,7 +327,15 @@ parameter_types! {
 
 type CreditOf = frame_support::traits::fungible::Credit<AccountId, Balances>;
 
-/// Treasury destination account (`LUN-07`).
+/// Treasury fee destination account (`LUN-07`).
+///
+/// Architectural decision (2027-01-02): intentionally kept hardcoded as a dedicated
+/// operational account, separate from `pallet_treasury`'s derived `PalletId(*b"py/trsry")`
+/// account. Do not unify without an explicit governance/partner decision.
+///
+/// - AccountId (hex, 32 bytes): `0x2c11d2aff81147e5522539c51c1cb87bae94a0865d214f3983f3557a6732f26a`
+/// - SS58 Lunes (prefix `57`): `6hsP8qPGWWqrKuCfKUKGhYu88ui1hU8dDAsbTaWkACpGpNkr`
+/// - SS58 Substrate generic (prefix `42`): `5D4VFxGDk9iwz28hjV7v32ukSdZbsigpP4ZdEKsEDNtxbURp`
 pub fn treasury_account() -> AccountId {
 	hex!["2c11d2aff81147e5522539c51c1cb87bae94a0865d214f3983f3557a6732f26a"].into()
 }
@@ -341,6 +349,8 @@ impl OnUnbalanced<CreditOf> for Author {
 	}
 }
 
+/// Credits the treasury share of transaction fees to [`treasury_account`]
+/// (intentionally distinct from `pallet_treasury`'s derived `py/trsry` account).
 pub struct TreasuryLunes;
 impl OnUnbalanced<CreditOf> for TreasuryLunes {
 	fn on_nonzero_unbalanced(amount: CreditOf) {
@@ -1451,6 +1461,12 @@ mod benches {
 	);
 }
 
+#[cfg(feature = "runtime-benchmarks")]
+impl frame_system_benchmarking::Config for Runtime {}
+
+#[cfg(feature = "runtime-benchmarks")]
+impl frame_benchmarking::baseline::Config for Runtime {}
+
 impl_runtime_apis! {
 	impl sp_api::Core<Block> for Runtime {
 		fn version() -> RuntimeVersion {
@@ -1765,9 +1781,6 @@ impl_runtime_apis! {
 			use frame_support::traits::WhitelistedStorageKeys;
 			use frame_system_benchmarking::Pallet as SystemBench;
 			use baseline::Pallet as BaselineBench;
-
-			impl frame_system_benchmarking::Config for Runtime {}
-			impl baseline::Config for Runtime {}
 
 			let whitelist = AllPalletsWithSystem::whitelisted_storage_keys();
 			let mut batches = Vec::<BenchmarkBatch>::new();

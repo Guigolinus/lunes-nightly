@@ -106,3 +106,8 @@ jobs:
 
       - name: Cargo test workspace
         run: cargo test --workspace
+
+      - name: Check workspace with runtime-benchmarks and try-runtime
+        run: |
+          SKIP_WASM_BUILD=1 cargo check --workspace --all-targets --features runtime-benchmarks
+          SKIP_WASM_BUILD=1 cargo check -p lunes-runtime --features try-runtime

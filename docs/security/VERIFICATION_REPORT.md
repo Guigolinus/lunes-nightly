@@ -89,7 +89,7 @@ Nenhum dos crates críticos remediados da baseline (`wasmtime`, `snow`, `libp2p-
   - `RUSTSEC-2026-0381` (`webpki-roots 0.25.4` via `libp2p-websocket`; validadores usam libp2p TCP/Noise).
   - `RUSTSEC-2026-0387` (`crypto-bigint 0.5.5` em dependência elíptica transitiva; não usado em assinaturas Aura/GRANDPA).
   - `RUSTSEC-2026-0395`, `RUSTSEC-2026-0397`, `RUSTSEC-2026-0399`, `RUSTSEC-2026-0400`, `RUSTSEC-2026-0401`, `RUSTSEC-2026-0402`, `RUSTSEC-2026-0403`, `RUSTSEC-2026-0404`, `RUSTSEC-2026-0406` (`zstd-safe 6.0.6` transitivo via `zstd 0.12.4`; APIs afetadas não utilizadas).
-- **`hickory-proto` / `hickory-resolver 0.24.4` via `libp2p-mdns` (`13`, mitigado por `--discover-local=false`):** `RUSTSEC-2026-0119`, `RUSTSEC-2026-0487`, `RUSTSEC-2026-0489`, `RUSTSEC-2026-0490`, `RUSTSEC-2026-0491`, `RUSTSEC-2026-0505`, `RUSTSEC-2026-0511`, `RUSTSEC-2026-0512`, `RUSTSEC-2026-0514`, `RUSTSEC-2026-0530`, `RUSTSEC-2026-0531`, `RUSTSEC-2026-0550`, `RUSTSEC-2026-0551`.
+- **`hickory-proto` / `hickory-resolver 0.24.4` via `libp2p-mdns` (`13`, mitigado por `--no-mdns`):** `RUSTSEC-2026-0119`, `RUSTSEC-2026-0487`, `RUSTSEC-2026-0489`, `RUSTSEC-2026-0490`, `RUSTSEC-2026-0491`, `RUSTSEC-2026-0505`, `RUSTSEC-2026-0511`, `RUSTSEC-2026-0512`, `RUSTSEC-2026-0514`, `RUSTSEC-2026-0530`, `RUSTSEC-2026-0531`, `RUSTSEC-2026-0550`, `RUSTSEC-2026-0551`.
 
 ### 4.2 Exceções restritas de licença `GPL-3.0-only` (`17` crates upstream Parity)
 Puxados incondicionalmente por `pallet-contracts v51.0.0` (mesmo com `type Xcm = ()`) e `frame-benchmarking-cli v64.0.1`:

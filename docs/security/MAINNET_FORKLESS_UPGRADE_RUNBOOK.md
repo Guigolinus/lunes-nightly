@@ -16,7 +16,7 @@ A migração de `polkadot-v0.9.40` (`nightly-2023-01-01`) para **`polkadot-sdk 2
 1. Reproduzir e verificar o hash SHA-256 do binário `lunes-node` compilado em `Rust stable` (via `Dockerfile` multi-stage).
 2. Confirmar que o diretório de dados continua usando **RocksDB** (`--database rocksdb` — **não** trocar para `paritydb`).
 3. Confirmar `--network-backend libp2p` durante toda a janela de convivência com nós antigos `0.9.40`.
-4. Confirmar `--discover-local=false` e ausência de exposição RPC pública nos validadores (`scripts/run-validator.sh`).
+4. Confirmar `--no-mdns` e ausência de exposição RPC pública nos validadores (`scripts/run-validator.sh`).
 
 ### Ordem de Execução (1 nó por vez)
 1. **Canário RPC (não-validador):**

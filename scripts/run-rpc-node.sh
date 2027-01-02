@@ -19,6 +19,7 @@ exec "$BIN" \
   --base-path "$BASE_PATH" \
   --name "$NODE_NAME" \
   --port 30333 \
+  --no-mdns \
   --network-backend libp2p \
   --database rocksdb \
   --rpc-port 9944 \
